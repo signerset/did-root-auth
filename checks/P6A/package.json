@@ -1,0 +1,9 @@
+{
+  "name": "siwk-oidc-acceptance",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "openid-client": "6.9.1",
+    "jose": "6.2.18"
+  }
+}

@@ -1,0 +1,31 @@
+services:
+  issuer:
+    build:
+      context: ../../..
+      dockerfile: deploy/local/Dockerfile
+      args: {BINARY: did-login}
+    command: !reset []
+    user: !reset null
+    environment:
+      DID_LOGIN_ISSUER: https://issuer.siwk.test:18984
+      DID_LOGIN_LISTEN: 0.0.0.0:8080
+      DID_LOGIN_ADMIN_LISTEN: 0.0.0.0:8081
+      DID_LOGIN_ADMIN_CREDENTIAL_FILE: /run/operator-credential
+      DID_LOGIN_DB_PASSWORD_FILE: /run/db-password
+      DID_LOGIN_SIGNUP_MODES: open
+      DID_LOGIN_DEVELOPMENT: "true"
+    volumes: !override
+      - provider_private:/var/lib/did-login
+      - ${STATE}/operator-credential:/run/operator-credential:ro
+      - ${STATE}/db-password:/run/db-password:ro
+    ports: ["127.0.0.1::8081"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:17.7-bookworm@sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd
+    environment: {POSTGRES_DB: didlogin, POSTGRES_PASSWORD_FILE: /run/db-password}
+    volumes: ["${STATE}/db-password:/run/db-password:ro","pgdata:/var/lib/postgresql/data"]
+    healthcheck: {test: ["CMD","pg_isready","-h","localhost","-d","didlogin"],interval: 2s,timeout: 3s,retries: 45}
+volumes:
+  pgdata:
+  provider_private:

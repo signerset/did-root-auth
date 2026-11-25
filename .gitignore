@@ -1,0 +1,17 @@
+/target/
+/.local/
+/.test-results/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+__pycache__/
+.DS_Store
+node_modules/
+/specs/build/

@@ -1,0 +1,28 @@
+services:
+  did-login:
+    environment:
+      DID_LOGIN_LOGOUT_CA_FILE: /run/validation-ca.pem
+      DID_LOGIN_LOGOUT_RETRY: 2
+      DID_LOGIN_REQUEST_TTL: ${REQUEST_TTL:-120}
+      DID_LOGIN_CODE_TTL: ${CODE_TTL:-60}
+      DID_LOGIN_REQUIRE_LOGOUT: ${REQUIRE_LOGOUT:-false}
+    volumes:
+      - ${VALIDATION}/ca.pem:/run/validation-ca.pem:ro
+  validation-rp:
+    image: rust:1.100.0-bookworm@sha256:1b9dc70890ec494e466c87f5ad41ad544bfb30ea6acc99a3e068c47a4ae3f23e
+    command: ["python3","/tests/service.py"]
+    volumes:
+      - ../../checks/P6A/service.py:/tests/service.py:ro
+      - ${VALIDATION}/rp:/state
+    environment:
+      ISSUER: ${ISSUER}
+  validation-tls:
+    image: nginx:1.28.0-alpine@sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284
+    command: ["nginx","-c","/tls/nginx.conf","-g","daemon off;"]
+    volumes:
+      - ${VALIDATION}/tls:/tls:ro
+    ports: ["127.0.0.1:${VALIDATION_PORT}:443"]
+    networks:
+      default:
+        aliases: [rp.siwk.test]
+    depends_on: [did-login,validation-rp]

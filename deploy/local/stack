@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Bring up the isolated PostgreSQL and provider integration peer for P1."""
+import argparse
+import hashlib
+import os
+import re
+from pathlib import Path
+import secrets
+import subprocess
+
+parser=argparse.ArgumentParser()
+parser.add_argument("action",choices=["up","stop","clean","restart-provider"])
+parser.add_argument("--second",action="store_true")
+parser.add_argument("--standalone",action="store_true")
+args=parser.parse_args()
+here=Path(__file__).resolve().parent
+instance=os.environ.get("SIWK_STACK_INSTANCE", "two" if args.second else "one")
+if not re.fullmatch("[a-z0-9][a-z0-9-]{0,45}",instance):
+    parser.error("invalid local test instance")
+port=int(os.environ.get("SIWK_STACK_PORT",18982 if args.second else 18981))
+peer_port=int(os.environ.get("SIWK_STACK_PEER_PORT",port+20))
+admin_port=int(os.environ.get("SIWK_STACK_ADMIN_PORT",18992 if args.second else 18991))
+if not all(0<n<65536 for n in (port,peer_port,admin_port)):
+    parser.error("invalid loopback port")
+state=here.parents[1]/".local"/("provider-"+instance)
+env=dict(os.environ,STATE=str(state),ISSUER=os.environ.get("SIWK_STACK_ISSUER","https://"+instance+".siwk.test"),PORT=str(port),PEER_PORT=str(peer_port),ADMIN_PORT=str(admin_port))
+compose=["docker","compose","-p","didroot-local-"+instance,"-f",str(here/"compose.yaml")]
+if not args.standalone:
+    compose.extend(["-f",str(here/"compose.integration.yaml")])
+if "VALIDATION" in env:
+    compose.extend(["-f",str(here/"compose.validation.yaml")])
+if args.action=="up":
+    state.mkdir(parents=True,mode=0o700,exist_ok=True)
+    if not (state/"admission-keys").exists():
+        (state/"admission-keys").write_text("[]")
+    if not (state/"admin-credential").exists():
+        credential=state/"admin-credential"
+        credential.write_text(secrets.token_hex(32))
+        credential.chmod(0o600)
+    if not args.standalone:
+        credential=state/"peer-credential"
+        if not credential.exists():
+            credential.write_text(secrets.token_hex(32))
+            credential.chmod(0o600)
+        (state/"peer-verifier").write_text(hashlib.sha256(credential.read_bytes()).hexdigest())
+    password=state/"postgres-password"
+    if not password.exists():
+        # The official PostgreSQL image reads password files after dropping UID.
+        # The non-traversable parent protects the file on the development host.
+        with password.open("x") as handle:
+            handle.write(secrets.token_hex(32))
+        password.chmod(0o444)
+    subprocess.run(compose+["up","--build","-d","--wait","--wait-timeout","120"],env=env,check=True)
+elif args.action=="stop":
+    subprocess.run(compose+["stop"],env=env,check=True)
+elif args.action=="restart-provider":
+    subprocess.run(compose+["restart","did-login"],env=env,check=True)
+else:
+    subprocess.run(compose+["down","--volumes","--remove-orphans"],env=env,check=True)
+    if state.exists():
+        for generated in ["postgres-password","peer-credential","peer-verifier","admission-keys","admin-credential"]:
+            (state/generated).unlink(missing_ok=True)
+        if not any(state.iterdir()):
+            state.rmdir()

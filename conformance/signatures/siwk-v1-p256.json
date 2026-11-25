@@ -1,0 +1,18 @@
+{
+  "did": "did:jwk:eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImF4ZlI4dUVzUWtmNHZPYmxZNlJBOG5jRGZZRXQ2ek9nOUtFNVJkaVl3cFkiLCJ5IjoiVC1OQzR2NGFmNXVPNS10S2ZBLWVGaXZPTTFkck1WN095N1pBYURlX1VmVSJ9",
+  "publicJwk": {
+    "crv": "P-256",
+    "kty": "EC",
+    "x": "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
+    "y": "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/did-root-auth/v1/register",
+    "body": "{\"version\":\"1\",\"type\":\"RegisterRequest\",\"did\":\"did:jwk:eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImF4ZlI4dUVzUWtmNHZPYmxZNlJBOG5jRGZZRXQ2ek9nOUtFNVJkaVl3cFkiLCJ5IjoiVC1OQzR2NGFmNXVPNS10S2ZBLWVGaXZPTTFkck1WN095N1pBYURlX1VmVSJ9\",\"audience\":\"https://login.example.org\"}"
+  },
+  "contentDigest": "sha-256=:HSuag11eISfPal61jT8rRbczDCi1wDX9Yqi94ItJMnA=:",
+  "signatureInput": "siwk=(\"@method\" \"@path\" \"content-digest\");created=1000;expires=1060;keyid=\"did:jwk:eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImF4ZlI4dUVzUWtmNHZPYmxZNlJBOG5jRGZZRXQ2ek9nOUtFNVJkaVl3cFkiLCJ5IjoiVC1OQzR2NGFmNXVPNS10S2ZBLWVGaXZPTTFkck1WN095N1pBYURlX1VmVSJ9\";nonce=\"fixture-nonce\";tag=\"siwk-v1\";alg=\"ecdsa-p256-sha256\"",
+  "signatureBase": "\"@method\": POST\n\"@path\": /did-root-auth/v1/register\n\"content-digest\": sha-256=:HSuag11eISfPal61jT8rRbczDCi1wDX9Yqi94ItJMnA=:\n\"@signature-params\": (\"@method\" \"@path\" \"content-digest\");created=1000;expires=1060;keyid=\"did:jwk:eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImF4ZlI4dUVzUWtmNHZPYmxZNlJBOG5jRGZZRXQ2ek9nOUtFNVJkaVl3cFkiLCJ5IjoiVC1OQzR2NGFmNXVPNS10S2ZBLWVGaXZPTTFkck1WN095N1pBYURlX1VmVSJ9\";nonce=\"fixture-nonce\";tag=\"siwk-v1\";alg=\"ecdsa-p256-sha256\"",
+  "signature": "siwk=:6n+aDGuUlgGuOYuhtPC1Pn3O+H+DLYJ8mDeAg6RSCBQt1RIS9HoFKj09dBRmq5mypwW8bqg1kNioJeJdfFmDtA==:"
+}

@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {createPrivateKey,sign} from 'node:crypto';
+import {client,device,http,random} from '../devices.mjs';
+const [mode,dir,port,peerPort,issuer,adminPort,credentialFile]=process.argv.slice(2);
+const api=client(port,issuer), endpoint='/admin/v1/operations';
+const secret=readFileSync(credentialFile,'utf8').trim();
+const ok=r=>{assert.equal(r.status,200,r.value?.error);return r.value;};
+const error=(r,code)=>assert.equal(r.value?.error,code);
+const invoke=(operation,fields={},credential=secret,on=adminPort)=>http(on,endpoint,{body:JSON.stringify({operation,...fields}),
+  headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})}});
+const manage=async(op,fields)=>ok(await invoke(op,fields));
+const control=async action=>ok(await http(peerPort,'/fixture/observe',{body:JSON.stringify(action),headers:{'Content-Type':'application/json'}}));
+const login=(d,a)=>api.post(d,'login',{account_id:a});
+const apply=d=>api.post(d,'register',{username:'approve-'+random(),admission:{type:'approval'}});
+const integrated=mode!=='standalone';
+const a=device(),b=device('p256');
+const response=ok(await apply(a));
+assert.equal(response.account_status,'pending');assert.ok(response.approval_code);
+assert.equal('access_token' in response,false);
+assert.equal(ok(await api.post(a,'register',{})).approval_code,response.approval_code);
+assert.equal((await invoke('set_state',{account_id:a.did,state:'active'},null)).status,401);
+const signed=api.make(a,'login',{account_id:a.did});
+assert.equal((await http(adminPort,endpoint,signed)).status,401);
+assert.equal((await invoke('set_state',{account_id:a.did,state:'active'},secret,port)).status,404);
+const inspect=await manage('inspect',{account_id:a.did});
+assert.equal(inspect.approval_code,response.approval_code);assert.equal(inspect.enrollments.length,1);
+const id='approval-proof';
+const {kid}=await manage('publish_key',{algorithm:'ES256'});
+await manage('activate_key',{kid});
+await manage('register_service',{registration:{client_id:id,direct:true,algorithm:'ES256'}});
+const token=()=>api.post(a,'token',{account_id:a.did,client_id:id});
+error(await token(),'account_pending');
+if(integrated)error(await login(a,a.did),'account_pending');
+await manage('set_state',{account_id:a.did,state:'active'});
+assert.equal(ok(await token()).issued_token_type,'urn:ietf:params:oauth:token-type:id_token');
+const fresh=ok(await api.post(a,'register',{}));
+if(integrated)assert.ok(await control({accepts:fresh.access_token}));
+const code=await manage('recovery_code',{account_id:a.did,new_did:b.did});
+assert.equal((await manage('inspect',{account_id:a.did})).enrollments.length,1);
+error(await api.post(device(),'keys/enroll',{account_id:a.did,enrollment_code:code.enrollment_code}),'enrollment_code_invalid');
+const extra=ok(await api.post(b,'keys/enroll',{account_id:a.did,enrollment_code:code.enrollment_code}));
+assert.equal(extra.account_id,a.did);
+await manage('remove',{account_id:a.did,did:a.did});
+error(await api.post(a,'register',{}),'account_id_reserved');
+await manage('set_state',{account_id:a.did,state:'locked'});
+error(await api.post(b,'keys/authorize',{account_id:a.did}),'account_locked');
+await manage('set_state',{account_id:a.did,state:'active'});
+await manage('set_state',{account_id:a.did,state:'deactivated'});
+error(await api.post(b,'keys/authorize',{account_id:a.did}),'account_deactivated');
+
+const list=JSON.parse(readFileSync(join(dir,'admission-keys')));
+function admission(d,ref){
+  const t=Math.floor(Date.now()/1000);
+  const b=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+  const p=b({typ:'siwk-admission+jwt',alg:'EdDSA',kid:'ed25519'})+'.'+b({iss:'test-ed25519',aud:issuer,jti:random(),iat:t-1,exp:t+120,ref});
+  return {type:'issuer',token:p+'.'+sign(null,Buffer.from(p),createPrivateKey(readFileSync(join(dir,'ed25519.pem')))).toString('base64url')};
+}
+const signup=(d,ref)=>api.post(d,'register',{admission:admission(d,ref)});
+const d1=device(),d2=device(),d3=device();
+ok(await signup(d1,'selected'));ok(await signup(d2,'selected'));ok(await signup(d3,'unrelated'));
+const filtered=await manage('lookup',{issuer:'test-ed25519',reference:'selected'});
+assert.deepEqual(filtered.accounts.sort(),[d1.did,d2.did].sort());
+const inspected=await manage('inspect',{account_id:d1.did});
+assert.deepEqual(inspected.admission,{type:'issuer',issuer:'test-ed25519',ref:'selected'});
+assert.equal(JSON.stringify(inspected).includes('access_token'),false);
+await manage('lock_matching',{issuer:'test-ed25519',reference:'selected'});
+for(const d of [d1,d2])error(await api.post(d,'keys/authorize',{account_id:d.did}),'account_locked');
+ok(await api.post(d3,'keys/authorize',{account_id:d3.did}));
+error(await signup(device(),'quota'),'admission_limit_reached');
+await manage('set_issuers',{issuers:list.map(i=>({...i,limit:5}))});
+ok(await signup(device(),'raised'));
+await manage('set_issuers',{issuers:[]});
+error(await signup(device(),'removed-issuer'),'admission_invalid');
+if(integrated){
+  await manage('set_issuers',{issuers:list.map(i=>({...i,limit:10}))});
+  const root=device(), lost=device();
+  ok(await signup(root,'reconcile'));
+  const authorization=ok(await api.post(root,'keys/authorize',{account_id:root.did}));
+  ok(await api.post(lost,'keys/enroll',{account_id:root.did,enrollment_code:authorization.enrollment_code}));
+  await control({lose_next_write:true});
+  error(await api.post(root,'keys/remove',{account_id:root.did,remove_did:lost.did}),'upstream_unavailable');
+  const incomplete=await manage('list_incomplete',{});
+  assert.ok(incomplete.operations.some(op=>op.did===lost.did));
+  await manage('reconcile',{});
+  assert.equal((await manage('list_incomplete',{})).operations.some(op=>op.did===lost.did),false);
+  const abandon=device();await control('lose_session_response');
+  error(await signup(abandon,'abandon'),'upstream_unavailable');
+  let final;
+  for(let tries=0;tries<45;tries++){
+    final=await manage('inspect',{account_id:abandon.did});
+    if(final.account_status==='abandoned')break;
+    await new Promise(done=>setTimeout(done,200));
+  }
+  assert.equal(final.account_status,'abandoned');
+}
+console.log('P6 '+mode+' passed');

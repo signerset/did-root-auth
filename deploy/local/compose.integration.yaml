@@ -1,0 +1,18 @@
+services:
+  service-peer:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: {BINARY: service-peer}
+    environment: {TEST_CREDENTIAL_HASH_FILE: /run/peer-verifier}
+    volumes: ["${STATE}/peer-verifier:/run/peer-verifier:ro"]
+    ports: ["127.0.0.1:${PEER_PORT}:8080"]
+  did-login:
+    build:
+      args: {BINARY: local-did-login}
+    environment:
+      TEST_INTEGRATION_CREDENTIAL_FILE: /run/peer-credential
+      TEST_INTEGRATION_RPC: http://service-peer:8080/rpc
+    volumes: ["${STATE}/peer-credential:/run/peer-credential:ro"]
+    depends_on:
+      service-peer: {condition: service_started}

@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:17.7-bookworm@sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd
+    environment:
+      POSTGRES_DB: didlogin
+      POSTGRES_PASSWORD_FILE: /run/postgres-password
+      POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ${STATE}/postgres-password:/run/postgres-password:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-d", "didlogin"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  did-login:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: {BINARY: did-login}
+    environment:
+      DID_LOGIN_ISSUER: ${ISSUER}
+      DID_LOGIN_BASE_URL: ${BASE_URL:-${ISSUER}}
+      DID_LOGIN_DB_PASSWORD_FILE: /run/postgres-password
+      DID_LOGIN_ISSUER_KEYS_FILE: /run/admission-keys
+      DID_LOGIN_LISTEN: 0.0.0.0:8080
+      DID_LOGIN_ADMIN_LISTEN: 0.0.0.0:8081
+      DID_LOGIN_ADMIN_CREDENTIAL_FILE: /run/operator-credential
+      DID_LOGIN_RECONCILE_TICK: ${RECONCILE_TICK:-60}
+      DID_LOGIN_RECONCILE_IDLE: ${RECONCILE_IDLE:-900}
+      DID_LOGIN_ABANDON_AFTER: ${ABANDON_AFTER:-86400}
+      DID_LOGIN_SIGNUP_MODES: ${SIGNUP_MODES-open}
+      DID_LOGIN_DEVELOPMENT: "true"
+      DID_LOGIN_REQUESTS_PER_SECOND: ${RATE_LIMIT:-100}
+      DID_LOGIN_SESSION_TTL: ${SESSION_TTL:-900}
+      DID_LOGIN_ENROLLMENT_TTL: ${ENROLLMENT_TTL:-600}
+    volumes:
+      - ${STATE}/postgres-password:/run/postgres-password:ro
+      - provider_private:/var/lib/did-login
+      - ${STATE}/admin-credential:/run/operator-credential:ro
+      - ${STATE}/admission-keys:/run/admission-keys:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:${PORT}:8080","127.0.0.1:${ADMIN_PORT}:8081"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+volumes:
+  pgdata:
+  provider_private:

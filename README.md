@@ -1,0 +1,32 @@
+# did-root-auth
+
+Generic key-based OpenID Provider, SIWK libraries, and local test peers.
+
+## Local validation
+
+Use Rust 1.100.0 with rustfmt and Clippy, Python 3.9 or newer, Git, actionlint 1.7.7, and Gitleaks 8.30.1. Run from this repository.
+
+```sh
+scripts/check build
+scripts/check fmt
+scripts/check lint
+scripts/check unit --phase P0
+scripts/check conformance
+scripts/check stack
+scripts/check acceptance
+scripts/check ci
+```
+
+Every runner accepts `--phase`. A selection without checks prints `no tests` and exits 3. Build, formatting, and lint are workspace checks owned by P0. The aggregate runs each implemented check and stops on the first failure. `scripts/ci-tools` installs checksum-verified validation tools into the disposable Linux CI workspace.
+
+## Provider configuration
+
+`cargo run --locked --bin check-config` validates the common settings. `DID_LOGIN_ISSUER` is required and must be an exact HTTPS origin. Leaving `DID_LOGIN_SIGNUP_MODES` unset closes signup. Configure `issuer` or the optional `approval` mode where the integration supports it. Development-only `open` also requires `DID_LOGIN_DEVELOPMENT=true`. OMATrust is deferred.
+
+The plan records the licence decision O4, operator witness and proof choices O11/O12, and the URL-to-key recheck policy O16. Test defaults for token lifetimes and pairwise subjects follow MVP §17.1. Matrix integration decisions belong to DID-chat.
+
+## Integration conformance
+
+Implement the `did_login::integration::Integration` trait and the service-side `integration_conformance::Observe` checks. Call `integration_conformance::check` against a fresh synthetic username and a reserved device ID. `scripts/check conformance --phase P1` exercises the reference service and defective variants.
+
+`deploy/local/stack up` starts the disposable PostgreSQL and integration peer. Add `--second` for the isolated second instance. `stop` retains its state, and `clean` removes that project’s volumes and generated credential.

@@ -1,0 +1,18 @@
+[package]
+name = "did-login-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "=0.1.92"
+base64 = "=0.22.1"
+did-sig = { path = "../did-sig" }
+p256 = { version = "=0.13.2", features = ["ecdsa"] }
+rand = "=0.8.8"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json","rustls","cookies"] }
+rusqlite = { version = "=0.40.2", features = ["bundled"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["time"] }
+url.workspace = true
