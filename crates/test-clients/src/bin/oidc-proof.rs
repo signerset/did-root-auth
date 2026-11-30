@@ -308,7 +308,6 @@ async fn redeem(
     let Ok(id_token) = app.signer.id_token(&claims) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "server_error");
     };
-    let mut access_claims = claims.clone();
     // The proof runner compares digests across the two real broker redemptions.
     // Emit no raw session identifiers, subjects, or credentials.
     println!(
@@ -316,10 +315,7 @@ async fn redeem(
         code_verifier_digest(claims["sub"].as_str().unwrap()),
         code_verifier_digest(claims["sid"].as_str().unwrap())
     );
-    access_claims["jti"] = json!(random());
-    let Ok(access) = app.signer.userinfo_token(&access_claims) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "server_error");
-    };
+    let access = random();
     store
         .access
         .insert(code_verifier_digest(&access), (time + 300, claims));

@@ -39,11 +39,6 @@ impl TokenSigner {
     pub fn id_token(&self, claims: &Value) -> Result<String, jsonwebtoken::errors::Error> {
         encode(&self.header, claims, &self.key)
     }
-    pub fn userinfo_token(&self, claims: &Value) -> Result<String, jsonwebtoken::errors::Error> {
-        let mut header = self.header.clone();
-        header.typ = Some("at+jwt".into());
-        encode(&header, claims, &self.key)
-    }
 }
 
 #[cfg(test)]

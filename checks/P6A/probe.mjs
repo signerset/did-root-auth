@@ -88,18 +88,25 @@ if(scenario==='required'){
   denied(await edit(service('mandatory')),'invalid_request');
   const fresh=device(),account=(await signup(fresh)).account_id;
   const secret=random(),client_id='brief-code';
-  await admin('register_service',{registration:{client_id,authorization_code:true,redirect_uris:[uri],backchannel_logout_uri:'https://rp.siwk.test/logout',token_endpoint_auth_method:'client_secret_basic'},client_secret:secret});
+  await admin('register_service',{registration:{client_id,authorization_code:true,token_lifetime:2,redirect_uris:[uri],backchannel_logout_uri:'https://rp.siwk.test/logout',token_endpoint_auth_method:'client_secret_basic'},client_secret:secret});
   const verifier=oidc.randomPKCECodeVerifier(),challenge=await oidc.calculatePKCECodeChallenge(verifier);
   const q=new URLSearchParams({client_id,redirect_uri:uri,response_type:'code',scope:'openid',code_challenge:challenge,code_challenge_method:'S256'});
   const begin=async()=>(await(await fetch(issuer+'/authorize?'+q,{headers:{accept:'application/json'}})).json()).request_id;
   const complete=request_id=>api.post(fresh,'authorize',{account_id:account,request_id});
-  const expires=await begin(),valid=await begin();
-  const code=new URL(result(await complete(valid)).redirect_to).searchParams.get('code');
-  await pause(2200);denied(await complete(expires),'authorization_request_invalid');
-  const resultExpired=await fetch(issuer+'/oauth/token',{method:'POST',headers:{authorization:'Basic '+Buffer.from(client_id+':'+secret).toString('base64')},
+  const redeem=code=>fetch(issuer+'/oauth/token',{method:'POST',
+    headers:{authorization:'Basic '+Buffer.from(client_id+':'+secret).toString('base64')},
     body:new URLSearchParams({grant_type:'authorization_code',code_verifier:verifier,redirect_uri:uri,code})});
-  assert.equal((await resultExpired.json()).error,'invalid_grant');
-  console.log('P6A required logout setting, real request and code expiry passed');
+  const issueCode=async()=>new URL(result(await complete(await begin())).redirect_to).searchParams.get('code');
+  const tokenSet=await (await redeem(await issueCode())).json();
+  assert.equal(tokenSet.expires_in,2);
+  const readInfo=()=>fetch(issuer+'/userinfo',{headers:{authorization:'Bearer '+tokenSet.access_token}});
+  assert.equal((await readInfo()).status,200);
+  const expires=await begin(),code=await issueCode();
+  await pause(2200);
+  denied(await complete(expires),'authorization_request_invalid');
+  assert.equal((await (await redeem(code)).json()).error,'invalid_grant');
+  assert.equal((await readInfo()).status,401);
+  console.log('P6A required logout setting, request, code and UserInfo bearer expiry passed');
   process.exit(0);
 }
 const md=await(await fetch(issuer+'/.well-known/openid-configuration')).json();
@@ -177,7 +184,10 @@ async function prepare(d=a){
 }
 const grant=await prepare();
 const set=await grant.redeem(),id=set.claims();assert.equal(id.aud,'rpc');assert.ok(id.nonce);assert.equal(set.refresh_token,undefined);
-assert.equal((await oidc.fetchUserInfo(config,set.access_token,id.sub)).sub,id.sub);
+assert.deepEqual(await oidc.fetchUserInfo(config,set.access_token,id.sub),id);
+assert.ok(/^[A-Za-z0-9_-]{43}$/.test(set.access_token),'expected a 256-bit opaque bearer');
+await assert.rejects(jwtVerify(set.access_token,createLocalJWKSet(keys),{issuer,audience:'rpc'}),
+  {code:'ERR_JWS_INVALID'});
 assert.equal((await fetch(issuer+'/userinfo',{headers:{authorization:'Bearer '+set.id_token}})).status,401);
 await assert.rejects(grant.redeem,e=>e.cause?.error==='invalid_grant');
 const alternate=await prepare();

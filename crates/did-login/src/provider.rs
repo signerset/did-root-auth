@@ -21,8 +21,8 @@ use std::{
     env, fs,
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -114,8 +114,6 @@ pub struct Provider {
     upstream_timeout: Duration,
     token_seconds: u32,
     enrollment_seconds: u32,
-    rate_limit: u32,
-    window: Mutex<(Instant, u32)>,
 }
 
 #[derive(Debug)]
@@ -137,7 +135,7 @@ impl Problem {
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         let mut response = (self.status, Json(json!({"error":self.code}))).into_response();
-        if matches!(self.code, "rate_limited" | "operation_in_progress") {
+        if self.code == "operation_in_progress" {
             response
                 .headers_mut()
                 .insert("retry-after", "1".parse().unwrap());
@@ -284,8 +282,6 @@ impl Provider {
             upstream_timeout: Duration::from_secs(number("DID_LOGIN_UPSTREAM_TIMEOUT", 5, 1, 60)?),
             enrollment_seconds: number("DID_LOGIN_ENROLLMENT_TTL", 600, 1, 600)?,
             token_seconds: number("DID_LOGIN_SESSION_TTL", 900, 1, 86400)?,
-            rate_limit: number("DID_LOGIN_REQUESTS_PER_SECOND", 100, 1, 10000)?,
-            window: Mutex::new((Instant::now(), 0)),
         }))
     }
     fn issuer(&self) -> String {
@@ -358,17 +354,6 @@ impl Provider {
         if unavailable {
             return Err(Error::UpstreamUnavailable);
         }
-        Ok(())
-    }
-    fn limit(&self) -> Result<(), Problem> {
-        let mut window = self.window.lock().unwrap();
-        if window.0.elapsed() >= Duration::from_secs(1) {
-            *window = (Instant::now(), 0);
-        }
-        if window.1 >= self.rate_limit {
-            return Err(Problem::new(429, "rate_limited"));
-        }
-        window.1 += 1;
         Ok(())
     }
     async fn register(
@@ -632,7 +617,6 @@ async fn signed_request(
     State(provider): State<Arc<Provider>>,
     request: Request,
 ) -> Result<Response, Problem> {
-    provider.limit()?;
     let (parts, body) = request.into_parts();
     let path = parts.uri.path();
     let request_type = match path {

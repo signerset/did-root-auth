@@ -78,7 +78,6 @@ pub(super) async fn begin(
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
-    provider.limit()?;
     let p = parameters(raw.as_deref().unwrap_or("").as_bytes())?;
     let mut conn = provider.database.connect().await?;
     let tx = conn.transaction().await.map_err(Error::from)?;
@@ -300,7 +299,6 @@ pub(super) async fn redeem(
     State(provider): State<Arc<Provider>>,
     request: Request,
 ) -> Result<Response, Problem> {
-    provider.limit()?;
     let (parts, body) = request.into_parts();
     if header(&parts.headers, "content-type")?.split(';').next()
         != Some("application/x-www-form-urlencoded")
@@ -357,7 +355,7 @@ pub(super) async fn redeem(
         .keys
         .sign(&tx, &client.reg.algorithm, "JWT", &claims)
         .await?;
-    let access = provider.userinfo_credential(&tx, &client, &claims).await?;
+    let access = userinfo_credential(&tx, &client, &claims).await?;
     tx.commit().await.map_err(Error::from)?;
     Ok(response(
         json!({"id_token":token,"access_token":access,"token_type":"Bearer","expires_in":client.reg.token_lifetime}),
@@ -386,31 +384,23 @@ pub(super) async fn userinfo(
     Ok(response(row.get(0)))
 }
 
-impl Provider {
-    async fn userinfo_credential(
-        &self,
-        tx: &Transaction<'_>,
-        client: &clients::Service,
-        claims: &Value,
-    ) -> Result<String, Problem> {
-        let mut access_claims = claims.clone();
-        access_claims["jti"] = json!(random_code()?);
-        let access = self
-            .keys
-            .sign(tx, &client.reg.algorithm, "at+jwt", &access_claims)
-            .await?;
-        let exp = claims["exp"].as_i64().ok_or(Error::Database)?;
-        tx.execute(
-            "INSERT INTO oidc_userinfo VALUES ($1,$2::text::uuid,$3,$4)",
-            &[
-                &code_verifier_digest(&access),
-                &client.instance,
-                &claims,
-                &exp,
-            ],
-        )
-        .await
-        .map_err(Error::from)?;
-        Ok(access)
-    }
+async fn userinfo_credential(
+    tx: &Transaction<'_>,
+    client: &clients::Service,
+    claims: &Value,
+) -> Result<String, Problem> {
+    let access = random_code()?;
+    let exp = claims["exp"].as_i64().ok_or(Error::Database)?;
+    tx.execute(
+        "INSERT INTO oidc_userinfo VALUES ($1,$2::text::uuid,$3,$4)",
+        &[
+            &code_verifier_digest(&access),
+            &client.instance,
+            &claims,
+            &exp,
+        ],
+    )
+    .await
+    .map_err(Error::from)?;
+    Ok(access)
 }

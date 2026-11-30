@@ -37,8 +37,6 @@ with tempfile.TemporaryDirectory() as private:
                 before=stack.sql("SELECT count(*) FROM accounts;")
                 probe("closed")
                 assert stack.sql("SELECT count(*) FROM accounts;")==before
-                stack.up("open",rate=1)
-                probe("rate")
             stack.up("issuer")
             probe("standalone" if standalone else "issuer")
             assert stack.sql("SELECT count(*) FROM admission_uses WHERE issuer='test-ed25519';")=="3"

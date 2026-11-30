@@ -23,6 +23,8 @@ Every runner accepts `--phase`. A selection without checks prints `no tests` and
 
 `cargo run --locked --bin check-config` validates the common settings. `DID_LOGIN_ISSUER` is required and must be an exact HTTPS origin. Leaving `DID_LOGIN_SIGNUP_MODES` unset closes signup. Configure `issuer` or the optional `approval` mode where the integration supports it. Development-only `open` also requires `DID_LOGIN_DEVELOPMENT=true`. OMATrust is deferred.
 
+Build the standalone release image locally from the provider checkout with `docker build -f deploy/Dockerfile -t did-login:local .`. It runs the generic `did-login` binary as UID/GID 65532. Supply the configured private database and operator credential files readable by that UID, and persist `/var/lib/did-login` with its database across restarts. Include the image digest and source revision in the operator’s release record.
+
 The plan records the licence decision O4, operator witness and proof choices O11/O12, and the URL-to-key recheck policy O16. Test defaults for token lifetimes and pairwise subjects follow MVP §17.1. Matrix integration decisions belong to DID-chat.
 
 ## Integration conformance

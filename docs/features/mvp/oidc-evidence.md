@@ -13,4 +13,8 @@ The two provider configurations also exercised a replacement key, same-sector cl
 
 ## UserInfo credential format
 
-The local proof currently follows the written MVP rule for signed tokens with the service audience. Its UserInfo endpoint accepts only the digest of an unexpired access credential it issued. The provider rejects an ID token presented there. An access JWT sharing an ID token's issuer, subject, audience and signing key can still satisfy an ordinary relying party's ID-token checks. The current positive interoperability runs do not settle that direction of substitution. Production approval of the credential format and its separation at a relying party remains open.
+The authorization-code flow issues a signed ID token and a separate 256-bit random bearer. UserInfo looks up the bearer by its digest and checks its expiry. The relying party passes the bearer unchanged. The direct device flow still returns a signed ID token in its RFC 8693 response field named `access_token`. Existing providers upgrading with outstanding credentials retain their original token expiry deadlines.
+
+Both `scripts/check ci --phase P2B` and `scripts/check ci --phase P6A` passed after the format change. Keycloak retained its existing broker configuration. In both persistent configurations, openid-client fetched the full matching UserInfo claims, JOSE rejected the opaque bearer as a JWT, UserInfo rejected an ID token, and the short-lifetime bearer returned HTTP 401 after expiry.
+
+On 2026-11-28, `scripts/check stack --phase P6A` passed with the global request counter removed. The standalone release smoke (`python3 checks/P6A/release_image.py`) built `deploy/Dockerfile`, ran its generic binary against an isolated PostgreSQL and served discovery with the expected issuer before and after a restart. The release image contains the optimized provider and a slim runtime, runs as UID/GID 65532, and keeps its private key directory on a persistent volume.

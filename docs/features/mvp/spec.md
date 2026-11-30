@@ -76,6 +76,7 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 | D25 | (2026-11-24) did-chat numbers its own decisions and open decisions. The numbers in this spec are did-root-auth's alone: it records no decision of did-chat's and reserves no number for one. References to did-chat's numbers name it, as in "did-chat O16". The open decisions that moved there (O2, O5 to O9) kept their numbers, so each number names one decision in one repository; did-chat records the same split as its D1. |
 | D26 | (2026-11-24) The account's permanent `account_id` is its original signup key's canonical `did:jwk`, not a separately generated identity. Current enrolled keys and root-authorized replacements may differ from that DID without changing the account or its subjects. The original key has no residual rights after removal, and its account ID is never reassigned. OIDC subjects are private derivations of the permanent account DID, stored once and encoded directly as 64 lowercase hexadecimal characters; even a public subject does not expose the raw DID (§5, §7.12). Root delegation remains future work. |
 | D27 | (2026-11-24) Callback recognition follows the service's established response mode: query or fragment, with exact registered callback matching, preservation of existing query parameters, and state validation. Reading a callback never sends a request to it (SIWK §3.6.1.1, §9). |
+| D28 | (2026-11-28) did-login has no process-wide request quota. Admission quotas and per-operation concurrency protections still apply. Operators can apply ingress limits at their trusted proxy. |
 
 ### 3.1 Differences from SIWK
 
@@ -151,7 +152,7 @@ The first three are how headless software, including agents, is increasingly sig
 | Device key and its dID (`did:jwk`, Ed25519 or P-256) | One device | The client, before first contact | Signs did-login requests. On iOS this is a non-exportable Secure Enclave P-256 key; agents generate and keep their own software keys. |
 | Account ID (`account_id`) | One participant on one did-login deployment | The original signup key's canonical `did:jwk`, recorded at signup | Permanent account name, never reassigned. It stays the same after keys are replaced or the original key is removed. Tokens carry a privately derived opaque `sub`, never this DID directly, for both public and pairwise services (§7.12). |
 | Enrollment session ID (`sid`) | One enrolled dID, and for a `pairwise` service one service | did-login, when the dID is enrolled, and derived per `pairwise` service (D21) | Opaque. Names the device in tokens and logout signals without revealing its dID, and for `pairwise` services without linking the account across them (§7.12). |
-| did-login's tokens (ID tokens, and in flow 2 an access token for its UserInfo endpoint) | One service, one sign-in | did-login (§7.12) | Signed statements that a device of the account has just proved its key. Short-lived; never refreshed. |
+| did-login's tokens (ID tokens, and in flow 2 an access token for its UserInfo endpoint) | One service, one sign-in | did-login (§7.12) | A signed ID token identifies the authenticated account to the service. An opaque bearer grants access to UserInfo. Both are short-lived. |
 | did-login's token-signing keys | One deployment | did-login | Sign its tokens. The public keys are published (§7.10, §7.12). |
 | Session token (`access_token`) | One device session | The service, after accepting did-login's token (§7.12), or through an integration (§7.1) | Bearer credential for the service. Its lifetime is the service's, or with an integration §7.3's. |
 
@@ -280,7 +281,7 @@ The client then uses the service as usual; for Matrix, it uploads device keys an
 | `approval` | Always creates the account `pending` and returns an `approval_code`, which the device shows. An operator activates it after matching the code (SIWK §3.4.3). | MVP. With registered services, a pending account gets no token, so it needs nothing from the service. With an integration, only one whose lock rejects the account's existing session tokens (§16); for Matrix's fallback, did-chat's open decision O7 |
 | `web-bot-auth` | A domain the operator accepts lists the dID's key in its Web Bot Auth key directory | Later |
 | `x402` | `payment` carries a valid x402 payment for this signup | Later |
-| `open` | Always, subject to rate limits. Needs no `admission`. | Development and testing only |
+| `open` | Always. Needs no `admission`. | Development and testing only |
 
 A mode decides only whether an account may be created. It never reserves a dID or an account for anyone. did-login records on the account what admitted it, so an operator can find and lock every account a given issuer reference or subject admitted (§7.9).
 
@@ -409,7 +410,6 @@ Recovering what the client kept, such as the Matrix account and room keys behind
 | 409 | `operation_in_progress` | Another request for the same operation is running (§7.11). Includes `Retry-After`; retry with a new signature. |
 | 409 | `operation_conflict` | A retry names different parameters from the operation already in progress, for example another username |
 | 429 | `admission_limit_reached` | The issuer or OMATrust subject has reached its signup limit |
-| 429 | `rate_limited` | Includes `Retry-After` |
 | 503 | `upstream_unavailable` | The service, through its integration, or OMAChain unavailable; safe to retry with a new signature, which resumes the same operation (§7.11) |
 
 The OAuth endpoints that services and their redirects reach (§7.12) answer with standard OAuth and OpenID Connect errors (RFC 6749 §4.1.2.1 and §5.2, OpenID Connect Core §3.1.2.6), not this envelope.
@@ -472,7 +472,7 @@ Rules:
 - the token lifetime: default 5 minutes, at most 15 (O3);
 - a back-channel logout URI, optional unless the deployment's setting requires one (§17.1).
 
-There is no `aud` setting: every token's `aud` is the service's `client_id` (D21).
+There is no `aud` setting: each ID token and back-channel logout token uses the service's `client_id` as its `aud` (D21).
 
 Registration is operator configuration. did-login fetches nothing from a service, and dynamic client registration (RFC 7591) is not in the MVP.
 
@@ -480,7 +480,7 @@ Registration is operator configuration. did-login fetches nothing from a service
 
 Store the value once, by account and sector for pairwise subjects and by account for public subjects. Reuse it across device replacement, derivation-secret rotation, service deletion and re-registration in the same sector, and new clients in that sector. Enforce uniqueness between accounts within each subject namespace; a collision must fail issuance and be reported, never attach two accounts to one subject. Retain issued mappings or tombstones when accounts or registrations are retired. Backups preserve account-ID reservations, subject mappings, and the derivation secret. The same account DID at a different provider is still a different OIDC identity unless an explicit continuity mechanism authorizes relinking (SIWK §5.3).
 
-**Tokens.** Every token did-login issues is a JWT signed with one of its keys, named in `kid`, with these claims:
+**ID tokens.** Each ID token is a JWT signed with one of its keys, named in `kid`, with these claims:
 
 - `iss`, `sub` (by the service's subject type), `aud` (the service's `client_id`), `iat`, `exp`, and `jti`;
 - `auth_time`: when the device signed;
@@ -508,7 +508,7 @@ No token carries a dID, a public key, or what admitted the account. A service le
 
 1. The service sends its client's user agent to did-login's authorization endpoint, as with any provider. did-login checks the request (a registered `client_id` for this flow, an exactly registered redirect URI, PKCE, and `openid` in `scope`) and, to a client that asks for JSON, returns its `issuer`, an authorization request ID (`request_id`), its expiry (`expires_in`, default 2 minutes), and the requesting `client_id`, which the client checks before signing (§9). An invalid request is answered as OpenID Connect Core §3.1.2.6 requires, redirecting only to a registered URI.
 2. The client signs `POST /did-root-auth/v1/authorize` with its device key. Body: `version`, `type: "AuthorizeRequest"`, `audience`, `did`, `account_id`, `request_id`. did-login checks the signature, enrollment, and account as in flow 1, and that the request is pending (`authorization_request_invalid`), claims the nonce, completes the request, and returns `redirect_to`: the service's redirect URI with a one-time `code` (default lifetime 60 seconds), the service's `state`, and `iss` (RFC 9207).
-3. The client follows `redirect_to`. The service redeems the code at did-login's token endpoint with its client authentication and PKCE verifier. did-login revalidates the account and enrollment and performs any due binding status check (§7.2) before issuing tokens. The service receives an ID token and an access token that works only at did-login's UserInfo endpoint, which returns the same claims.
+3. The client follows `redirect_to`. The service redeems the code at did-login's token endpoint with its client authentication and PKCE verifier. did-login revalidates the account and enrollment and performs any due binding status check (§7.2) before issuing tokens. The service receives a signed ID token and a separate opaque bearer for UserInfo. Generate the bearer from 32 cryptographically random bytes, encode it as unpadded base64url, and store its SHA-256 digest with the claims and expiry. UserInfo accepts the bearer until the ID token’s expiry and returns the same claims. The service passes the bearer to UserInfo unchanged.
 
 A client signs only an authorization request it reached itself by following the service's redirect, never a `request_id` from a link or another party (§9). `prompt=login` and `max_age` are met by the signature, and `auth_time` records it. `prompt=none` gets `login_required`, since did-login keeps no session. A code is redeemed once, by the service it was issued to, with the redirect URI and verifier it was issued with.
 
@@ -528,7 +528,7 @@ A person who opens the authorization endpoint in a browser, without a client tha
 
 **Proposed (D17, D18).** How a service is configured is specified with that service; for Matrix, the Synapse and MAS settings, federation, and client trust settings are in did-chat. Any service must meet these requirements:
 
-- A registered service (§7.12) verifies every token against did-login's published keys and checks its `iss`, `aud`, and expiry, as OpenID Connect requires. It links its own user to did-login's issuer and the token's `sub`, never to `preferred_username`, an email address, or any other claim, so a new device of the account, or later a root identity's replacement device (§18), reaches the same user. A different `sub` is a different user (D22).
+- A registered service (§7.12) verifies each ID token against did-login's published keys and checks its `iss`, `aud`, and expiry, as OpenID Connect requires. It links its own user to did-login's issuer and the token's `sub`, never to `preferred_username`, an email address, or any other claim, so a new device of the account, or later a root identity's replacement device (§18), reaches the same user. A different `sub` is a different user (D22).
 - A registered service that keeps sessions of its own after accepting a token should register a back-channel logout URI and end the sessions of a `sid` or `sub` when did-login sends a logout. It should also limit how long its sessions last, or require sign-in through did-login again at intervals, since that, not the token lifetime, bounds access when a logout does not reach it (§7.12, D21).
 - Supporting unattended sign-in is the service's choice. A service that supports it keeps out of its sign-in flow anything that needs a browser or a person, such as a script-only page, a challenge meant to tell people from software, or a consent, registration, or verification step (SIWK §2.10.1). Each service's fit is checked with it; for Matrix, in did-chat.
 - With an integration, no other sign-up path of the service may create accounts, so none can claim a username did-login has reserved (§7.11). Logins an operator enables for recovery must not create new accounts.

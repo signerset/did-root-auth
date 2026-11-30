@@ -141,6 +141,7 @@ class Agent:
         require(json.loads(data)["error"]=="invalid_grant","wrong verifier accepted")
         data,_,_=self.request(token,"POST",form=form,headers=auth)
         tokens=json.loads(data)
+        require(len(tokens["access_token"]) == 43 and "." not in tokens["access_token"],"expected an opaque upstream UserInfo credential")
         require("refresh_token" not in tokens,"unexpected provider refresh token")
         self.request(ISS+"/userinfo",headers={"Authorization":"Bearer "+tokens["access_token"]})
         self.request(ISS+"/userinfo",headers={"Authorization":"Bearer "+tokens["id_token"]},expected=(401,))

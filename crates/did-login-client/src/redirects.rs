@@ -84,13 +84,18 @@ impl Callback {
         {
             return Ok(None);
         }
-        let data = match self.mode {
+        let params = match self.mode {
             ResponseMode::Fragment => {
                 let (head, fragment) = raw.split_once('#').ok_or(Error::CallbackMismatch)?;
                 if head != self.raw {
                     return Err(Error::CallbackMismatch);
                 }
-                fragment
+                let params = pairs(fragment)?;
+                let registered = pairs(self.url.query().unwrap_or(""))?;
+                if registered.keys().any(|k| params.contains_key(k)) {
+                    return Err(Error::CallbackMismatch);
+                }
+                params
             }
             ResponseMode::Query => {
                 if url.fragment().is_some() {
@@ -100,21 +105,22 @@ impl Callback {
                 if head != self.raw.split('?').next().unwrap_or("") {
                     return Err(Error::CallbackMismatch);
                 }
-                let registered = self.url.query().unwrap_or("");
-                if registered.is_empty() {
-                    query
-                } else {
-                    query
-                        .strip_prefix(registered)
-                        .and_then(|v| v.strip_prefix('&'))
-                        .ok_or(Error::CallbackMismatch)?
+                let mut params = pairs(query)?;
+                if let Some(registered) = self.url.query().filter(|q| !q.is_empty()) {
+                    // Preserve each raw registered pair, permitting reordering. Parsing
+                    // the whole query above also rejects a duplicate encoded key.
+                    let received: std::collections::HashSet<_> = query.split('&').collect();
+                    if !registered.split('&').all(|pair| received.contains(pair)) {
+                        return Err(Error::CallbackMismatch);
+                    }
+                    for (key, _) in self.url.query_pairs() {
+                        params.remove(key.as_ref());
+                    }
                 }
+                params
             }
         };
-        let params = pairs(data)?;
-        let original = pairs(self.url.query().unwrap_or(""))?;
-        if original.keys().any(|k| params.contains_key(k))
-            || params.get("state") != Some(&self.state)
+        if params.get("state") != Some(&self.state)
             || params.contains_key("code") == params.contains_key("error")
             || params.get("code").is_some_and(String::is_empty)
         {
@@ -183,7 +189,9 @@ impl DeviceClient {
                     .as_str()
                     .ok_or(Error::InvalidResponse)?
                     .into();
-                current = https(&raw)?;
+                // The next iteration recognizes the registered native callback before
+                // applying the HTTPS requirement to any URL that would be fetched.
+                current = Url::parse(&raw).map_err(|_| Error::UntrustedDestination)?;
                 completed = true;
                 continue;
             }
@@ -237,6 +245,21 @@ mod tests {
                     valid
                 );
             }
+        }
+        let raw = "org.example.app:/cb?app=a%20b&v=1";
+        let cb = Callback::new(raw, "r", ResponseMode::Query).unwrap();
+        for (query, valid) in [
+            ("v=1&code=x&state=r&app=a%20b", true),
+            ("v=1&app=a+b&code=x&state=r", false),
+            ("v=1&code=x&state=r", false),
+            ("v=1&code=x&state=r&app=a%20b&%76=1", false),
+        ] {
+            let target = format!("org.example.app:/cb?{query}");
+            assert_eq!(
+                cb.parse(&target, &Url::parse(&target).unwrap())
+                    .is_ok_and(|v| v.is_some_and(|r| !r.parameters.contains_key("app"))),
+                valid
+            );
         }
         let cb = Callback::new(
             "https://app.test/cb?original=1",

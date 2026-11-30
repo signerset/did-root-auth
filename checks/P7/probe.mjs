@@ -74,6 +74,12 @@ for(const [cb,mode,sep] of [['http://127.0.0.1:42111/cb?app=1','query','&'],['or
   const state=random(); const fields={start:service+'/start?'+query,client_id:'service',callback:cb,mode,state};
   writeFileSync(join(dir,'rp','callback'),cb+sep+'code=return&state='+state);
   assert.equal((await run(a,'signin',fields)).code,'return');
+  if (mode==='query' && cb.includes('?')) {
+    const reordered=new URL(cb);
+    reordered.search=new URLSearchParams({code:'return',state,app:'1'}).toString();
+    writeFileSync(join(dir,'rp','callback'),reordered.href);
+    assert.equal((await run(a,'signin',fields)).code,'return');
+  }
   await assert.rejects(run(a,'signin',{...fields,state:'wrong'}),/CallbackMismatch/);
   await assert.rejects(run(a,'signin',{...fields,client_id:'wrong'}),/UntrustedDestination/);
   await assert.rejects(run(a,'signin',{...fields,start:service+'/start?'+query+'&fixture_issuer=foreign'}),/UntrustedDestination/);

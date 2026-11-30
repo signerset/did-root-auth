@@ -34,8 +34,8 @@ class Instance:
         args=["deploy/local/stack",action]
         if self.standalone:args.append("--standalone")
         return subprocess.run(args,env=self.env,check=True,**options)
-    def up(self,modes,rate=100):
-        self.env.update(SIGNUP_MODES=modes,RATE_LIMIT=str(rate))
+    def up(self,modes):
+        self.env["SIGNUP_MODES"]=modes
         self.stack("up")
     def restart(self):
         self.stack("restart-provider")

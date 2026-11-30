@@ -129,8 +129,5 @@ if (scenario==='integrated'){
   refused(await open(device()),403,'signup_closed');
 } else if(scenario==='closed'){
   refused(await open(device()),403,'signup_closed');
-} else if(scenario==='rate'){
-  let responses=await Promise.all(Array.from({length:6},()=>open(device())));
-  const limited=responses.find(r=>r.status===429);assert.ok(limited);refused(limited,429,'rate_limited');assert.ok(limited.headers['retry-after']);
 } else {throw new Error('unknown P4 test scenario');}
 console.log('P4 '+scenario+' passed');

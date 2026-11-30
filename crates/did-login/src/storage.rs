@@ -50,7 +50,8 @@ impl From<ServiceError> for Error {
             ServiceError::Unavailable => Self::UpstreamUnavailable,
             ServiceError::Denied => Self::AccountLocked,
             ServiceError::Conflict => Self::Conflict,
-            _ => Self::UpstreamUnavailable,
+            ServiceError::Unsupported => Self::InvalidRequest,
+            ServiceError::Missing => Self::UpstreamUnavailable,
         }
     }
 }
