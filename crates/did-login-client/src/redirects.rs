@@ -129,6 +129,81 @@ impl Callback {
         Ok(Some(SignInResult { parameters: params }))
     }
 }
+/// A checked application callback or the first service page after provider authentication.
+pub enum SignInStep<'a> {
+    Complete(SignInResult),
+    Page(Box<ServicePage<'a>>),
+}
+
+/// One response on the initiating service after the provider accepted the signature.
+/// The jar cannot be exported. Submitting consumes this attempt.
+pub struct ServicePage<'a> {
+    /// First redirect issued by the service for this specific attempt.
+    pub first_redirect: Url,
+    pub url: Url,
+    pub html: String,
+    http: reqwest::Client,
+    destination: Url,
+    callback: &'a Callback,
+    remaining: usize,
+}
+
+fn redirect(res: &reqwest::Response) -> Result<(String, Url), Error> {
+    if !matches!(res.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Err(Error::InvalidResponse);
+    }
+    let location = res
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(Error::InvalidResponse)?;
+    let url = res
+        .url()
+        .join(location)
+        .map_err(|_| Error::UntrustedDestination)?;
+    let raw = if Url::parse(location).is_ok() {
+        location.to_owned()
+    } else {
+        url.to_string()
+    };
+    Ok((raw, url))
+}
+
+fn continuation_target(service: &Url, raw: &str, next: &Url) -> Result<(), Error> {
+    if https(raw)?.origin() != service.origin() || next.fragment().is_some() {
+        return Err(Error::UntrustedDestination);
+    }
+    Ok(())
+}
+
+impl ServicePage<'_> {
+    /// Submit to the URL that served this page and continue to the registered callback.
+    /// A second interactive page ends the attempt with `BrowserRequired`.
+    pub async fn submit(self, fields: &[(&str, &str)]) -> Result<SignInResult, Error> {
+        let body: String = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields.iter().copied())
+            .finish();
+        let mut res = self
+            .http
+            .post(self.destination.clone())
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await?;
+        for _ in 0..self.remaining {
+            if res.status().is_success() {
+                return Err(Error::BrowserRequired);
+            }
+            let (raw, next) = redirect(&res)?;
+            if let Some(done) = self.callback.parse(&raw, &next)? {
+                return Ok(done);
+            }
+            continuation_target(&self.destination, &raw, &next)?;
+            res = self.http.get(next).send().await?;
+        }
+        Err(Error::RedirectLimit)
+    }
+}
 impl DeviceClient {
     /// Start at the configured service and follow its redirects using a fresh cookie jar.
     pub async fn sign_in(
@@ -138,6 +213,36 @@ impl DeviceClient {
         client_id: &str,
         callback: &Callback,
     ) -> Result<SignInResult, Error> {
+        match self
+            .follow(account, service_start, client_id, callback, false)
+            .await?
+        {
+            SignInStep::Complete(result) => Ok(result),
+            SignInStep::Page(_) => Err(Error::BrowserRequired),
+        }
+    }
+
+    /// Opt in to inspecting and submitting one post-authentication service page.
+    /// The caller must validate the page against the service transaction it started.
+    pub async fn sign_in_to_page<'a>(
+        &self,
+        account: &str,
+        service_start: &str,
+        client_id: &str,
+        callback: &'a Callback,
+    ) -> Result<SignInStep<'a>, Error> {
+        self.follow(account, service_start, client_id, callback, true)
+            .await
+    }
+
+    async fn follow<'a>(
+        &self,
+        account: &str,
+        service_start: &str,
+        client_id: &str,
+        callback: &'a Callback,
+        pages: bool,
+    ) -> Result<SignInStep<'a>, Error> {
         let http = self.transport.client(true)?;
         let start = https(service_start)?;
         if start.origin() == self.base.origin()
@@ -148,11 +253,13 @@ impl DeviceClient {
         }
         let authorization = self.endpoint("authorization_endpoint")?;
         let mut raw = start.as_str().to_owned();
+        let service = start.origin();
+        let mut first_redirect = None;
         let mut current = start;
         let mut completed = false;
-        for _ in 0..20 {
+        for hop in 0..20 {
             if let Some(result) = callback.parse(&raw, &current)? {
-                return Ok(result);
+                return Ok(SignInStep::Complete(result));
             }
             https(&raw)?;
             if current.fragment().is_some() {
@@ -195,27 +302,33 @@ impl DeviceClient {
                 completed = true;
                 continue;
             }
-            let res = http.get(current.clone()).send().await?;
-            if !matches!(res.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Err(if res.status().is_success() {
-                    Error::BrowserRequired
-                } else {
-                    Error::InvalidResponse
-                });
+            if pages && current.origin() != service {
+                return Err(Error::UntrustedDestination);
             }
-            let location = res
-                .headers()
-                .get(LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or(Error::InvalidResponse)?;
-            current = current
-                .join(location)
-                .map_err(|_| Error::UntrustedDestination)?;
-            raw = if Url::parse(location).is_ok() {
-                location.into()
-            } else {
-                current.as_str().into()
-            };
+            let mut res = http.get(current.clone()).send().await?;
+            if res.status().is_success() {
+                if !pages || !completed {
+                    return Err(Error::BrowserRequired);
+                }
+                let mut bytes = Vec::new();
+                while let Some(chunk) = res.chunk().await? {
+                    if bytes.len() + chunk.len() > 256 * 1024 {
+                        return Err(Error::InvalidResponse);
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                return Ok(SignInStep::Page(Box::new(ServicePage {
+                    first_redirect: first_redirect.ok_or(Error::InvalidResponse)?,
+                    url: current.clone(),
+                    destination: current,
+                    html: String::from_utf8(bytes).map_err(|_| Error::InvalidResponse)?,
+                    callback,
+                    http,
+                    remaining: 20 - hop,
+                })));
+            }
+            (raw, current) = redirect(&res)?;
+            first_redirect.get_or_insert_with(|| current.clone());
         }
         Err(Error::RedirectLimit)
     }
@@ -223,6 +336,21 @@ impl DeviceClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuation_stays_on_service() {
+        let service = Url::parse("https://service.test/consent").unwrap();
+        for (target, valid) in [
+            ("https://service.test/done", true),
+            ("https://issuer.test/authorize", false),
+            ("http://service.test/done", false),
+            ("https://service.test/done#other", false),
+        ] {
+            assert_eq!(
+                continuation_target(&service, target, &Url::parse(target).unwrap()).is_ok(),
+                valid
+            );
+        }
+    }
     #[test]
     fn callback_modes() {
         for raw in [

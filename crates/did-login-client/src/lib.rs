@@ -16,7 +16,7 @@ use url::Url;
 
 mod redirects;
 mod store;
-pub use redirects::{Callback, ResponseMode, SignInResult};
+pub use redirects::{Callback, ResponseMode, ServicePage, SignInResult, SignInStep};
 pub use store::{SessionStore, StoredSession};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
