@@ -77,6 +77,7 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 | D26 | (2026-11-24) The account's permanent `account_id` is its original signup key's canonical `did:jwk`, not a separately generated identity. Current enrolled keys and root-authorized replacements may differ from that DID without changing the account or its subjects. The original key has no residual rights after removal, and its account ID is never reassigned. OIDC subjects are private derivations of the permanent account DID, stored once and encoded directly as 64 lowercase hexadecimal characters; even a public subject does not expose the raw DID (§5, §7.12). Root delegation remains future work. |
 | D27 | (2026-11-24) Callback recognition follows the service's established response mode: query or fragment, with exact registered callback matching, preservation of existing query parameters, and state validation. Reading a callback never sends a request to it (SIWK §3.6.1.1, §9). |
 | D28 | (2026-11-28) did-login has no process-wide request quota. Admission quotas and per-operation concurrency protections still apply. Operators can apply ingress limits at their trusted proxy. |
+| D29 | (2026-12-03) Add operator-configured AuthZEN evaluation for new signed signups and a trusted broker path for key sign-in. The no-evidence mode in §7.2 requires a positive decision. Existing admission formats remain valid under their configured policies. |
 
 ### 3.1 Differences from SIWK
 
@@ -86,7 +87,7 @@ None outstanding. The differences SIWK -00 introduced, and those of its 2026-11-
 
 | Password world | did-root-auth |
 |---|---|
-| Register with a username and password | First signed request with a new key creates the account, if it carries an admission the operator's signup policy accepts (§7.2) |
+| Register with a username and password | First signed request with a new key creates the account, if the operator's signup policy admits the key (§7.2) |
 | Log in with username and password | Sign a request with the device key; did-login gives the service a standard token for the account (§7.12), or, with an integration, returns the service's session (§7.3) |
 | Keep a refresh token to stay logged in | Sign again for a new did-login token. did-login issues no refresh token; a service may issue its own refresh credentials under its session policy. |
 | Add a device: type the password on it | A device already signed in to the account authorizes the new device, which then proves it holds its own key (§7.4) |
@@ -272,18 +273,25 @@ The server:
 
 The client then uses the service as usual; for Matrix, it uploads device keys and sets up cross-signing (did-chat).
 
-**Signup policy.** **Decided (D12, D15):** a connection invitation (§12.1) is never a signup credential, and every signup outside development carries an admission. **Proposed:** the policy is a deployment setting with interchangeable modes, so adding a mode later does not change the endpoint. An operator may enable more than one. The request names its admission in `admission`, whose `type` selects the mode.
+**Signup policy.** **Decided (D12, D15):** a connection invitation (§12.1) is never a signup credential, and every new signup outside development must satisfy an admission policy. SIWK permits provider-side evaluation without a request admission member. **Proposed:** the policy is a deployment setting with interchangeable modes, so adding a mode later does not change the endpoint. An operator may enable more than one. When the client supplies evidence or requests approval, its `admission.type` selects that procedure. The operator selects provider-side evaluation.
 
-| Mode (`admission.type`) | Admits a request when | Status |
+| Signup policy | Admits a request when | Status |
 |---|---|---|
 | `issuer` | `token` is a valid, unused admission token from a service the operator trusts | MVP (D15) |
 | `omatrust` | `key_binding` names an active OMATrust Key Binding that authorizes this dID for authentication, and its subject meets the operator's policy | MVP (D15) |
 | `approval` | Always creates the account `pending` and returns an `approval_code`, which the device shows. An operator activates it after matching the code (SIWK §3.4.3). | MVP. With registered services, a pending account gets no token, so it needs nothing from the service. With an integration, only one whose lock rejects the account's existing session tokens (§16); for Matrix's fallback, did-chat's open decision O7 |
 | `web-bot-auth` | A domain the operator accepts lists the dID's key in its Web Bot Auth key directory | Later |
 | `x402` | `payment` carries a valid x402 payment for this signup | Later |
+| External decision | A verified new key is permitted by the configured decision service (below) | Proposed production option; no client admission type |
 | `open` | Always. Needs no `admission`. | Development and testing only |
 
 A mode decides only whether an account may be created. It never reserves a dID or an account for anyone. did-login records on the account what admitted it, so an operator can find and lock every account a given issuer reference or subject admitted (§7.9).
+
+**External decision (proposed).** Configure an HTTPS policy decision point, the provider's own issuer identifier and a registered service signing key. The MVP evaluation-only configuration accepts a signed signup without `admission` and advertises an empty list of request admission types. Reject an unsolicited admission object. Reject ambiguous configuration combining evaluation with another signup mode at startup until composition semantics are specified. Existing issuer and operator approval deployments retain their behavior. The OMATrust verifier and evidence forwarding remain deferred. A future verifier can implement the same decision interface.
+
+After verifying possession and resolving existing operations and reserved account IDs, send one [AuthZEN Access Evaluation](https://openid.net/specs/authorization-api-1_0-final.html) for a new operation. The application's vocabulary is `subject.type=did`, `subject.id=<canonical signup DID>`, `action.name=signup`, `resource.type=siwk-provider`, and `resource.id=<this provider's exact issuer>`. Omit context. POST JSON to the configured evaluation URL. The service authentication profile uses HTTPS and [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) over `@method`, `@target-uri`, and a verified SHA-256 `content-digest`, in that order. Use the registered service key's public did:jwk as keyid, signed created/expires (maximum 60 seconds) and the application tag `authzen-evaluation-v1`. Use Ed25519 or P-256 with RFC 9421 algorithm encodings. Do not send the agent's signature, any user token, or an inter-service bearer secret. Trust the configured HTTPS destination, with no redirects. The exact target binds the decision-service audience independently of the provider named in the JSON.
+
+Only a valid HTTP 200 evaluation response with boolean `decision: true` permits creation. False gives `signup_closed`. HTTP/authentication failure, malformed response, timeout and outage fail closed as `upstream_unavailable`. Apply a bounded timeout, no cached grants and no alternate mode on failure. Reject duplicate/ambiguous decision fields. An ordinary denial discloses no membership or role. Do not hold a database transaction open over the network. Recheck uniqueness and earlier operations under the existing transaction rules. Persist the decision-service identifier, policy/action and time with the admitted account or durable signup operation, without recording request signatures. A retry of a recorded successful operation returns or resumes its outcome without a second grant. Provider-side evaluation alone never locks an existing account.
 
 **Admission tokens (`issuer`).** **Proposed.** A service the operator trusts, such as the backend of an app people sign in to, issues an admission token after applying its own account controls. did-login learns nothing else about that service, so did-root-auth does not depend on its account system (D3). The operator configures each trusted issuer with an identifier, its public keys, and a signup limit.
 
@@ -538,6 +546,8 @@ Each did-login deployment binds signatures to itself through `audience` (§5, §
 
 ## 9. Client sign-in library
 
+**Broker support (proposed).** Add an optional trusted route to the redirect client: the broker issuer, exact authorization endpoint and permitted transaction return endpoints/origins, its registered callback at did-login, and its client ID at did-login. Accept only the configured service, broker endpoints and final trusted provider in the expected sequence. Check exact issuer, expected upstream client and callback before signing. Keep cookies scoped to their origins and transaction, bind state at each client, and accept only the initiating native callback/response mode. Redirect hops do not inherit permission to submit consent forms. Only the pre-existing service-page contract can do that. The direct two-party route remains the default. Return typed SIWK errors to callers for setup retry decisions.
+
 **Implements** the agent's side of SIWK §3, including the redirect rules of §3.6.1 (Following Redirects).
 
 **Proposed (D16).** A Rust library, independent of any service, that any client uses to sign in. It owns:
@@ -731,7 +741,7 @@ These numbers are did-root-auth's own (D25). did-chat's open decisions, includin
 
 | # | Decision | Recommendation |
 |---|---|---|
-| O1 | The signup policy production deployments use (D12). | Decided on 2026-11-17 (D15): admission tokens from trusted services and OMATrust Key Bindings in the MVP; Web Bot Auth and x402 later. `open` stays for development and testing only. |
+| O1 | The signup policy production deployments use (D12). | D15 defines agent-carried evidence; D29 adds external evaluation without that evidence. OMATrust implementation remains deferred; Web Bot Auth and x402 are later work. `open` stays for development and testing only. |
 | O2 | The reverse-DNS namespace for did-root-auth's Matrix discovery key. | Moved to did-chat (D17). |
 | O3 | Default token lifetime. | With an integration, 15 minutes for the service's session, configurable. For tokens to registered services (§7.12), 5 minutes, at most 15, configurable per service. |
 | O4 | did-root-auth's own licence. | Apache-2.0, matching MPAS and the client SDK. |
@@ -765,6 +775,8 @@ These numbers are did-root-auth's own (D25). did-chat's open decisions, includin
 | 9. Venue | Not an implementation decision. | — |
 | 10. Shared Signals events | Not built; back-channel logout only (O14). | Additive. |
 | 11. Requiring services to support logout or a maximum session | did-login implements back-channel logout fully, and a deployment setting, off by default, that refuses registrations without a logout URI. | Whichever way the issue closes, did-login already supports it. |
+| 12. Combining evidence and external checks | External evaluation only, no forwarded evidence or fallback (§7.2). | Can add explicit composition later. |
+| 13. Broker discovery and authentication context | Pin deployment-configured broker endpoints and the expected registration (§9). | A future standard can supply the same trust inputs. |
 | Not an issue: maximum clock skew | 30 seconds by default (§6). Nonces are kept through `expires` plus the skew. | A smaller skew is a setting. |
 
 ## 18. Future work: durable root identities across devices

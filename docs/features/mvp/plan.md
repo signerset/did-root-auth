@@ -3,6 +3,20 @@
 Date: 2026-11-11. Updated 2026-11-18 for signup admission (D15), on 2026-11-21 when the client core and its packaging moved to did-chat (D16), on 2026-11-22 when the Matrix integration moved to did-chat (D17), and the same day for the OAuth 2.0 and OpenID Connect face (D18). Updated 2026-11-23 when the protocol moved to Sign-In with Key (D20), and 2026-11-24 when SIWK was revised after review and the spec absorbed it (D21–D24), including the early OIDC proof in P2B. The same-day follow-up adopts permanent signup-DID account IDs, private hexadecimal subjects, and response-mode-aware callbacks (D26, D27).
 Status: P0 locally validated. See the completion record for subsequent work.
 
+## Additional signup and broker qualification
+
+Proposed, unimplemented. Existing phase evidence applies to direct sign-in. Run B1 and B2 independently before a real broker integration. SIWK defines the external behavior and the [MVP spec](spec.md) defines this implementation profile.
+
+| ID | Acceptance |
+| --- | --- |
+| B1-01 | Verify discovery and signup without agent-carried evidence. Empty metadata with an external evaluator still denies an unknown key. Reject mixed modes, unsolicited evidence and production open admission. Run existing issuer/approval tests. |
+| B1-02 | Verify the exact AuthZEN request and RFC 9421 signature including target, digest, tag, key, time window and HTTPS destination. Exercise valid decisions, authenticated caller with wrong resource, bad signature, timeout, redirect, malformed/ambiguous boolean, HTTP errors and unavailable service. Only true creates a record. Confirm denial/outage mapping and redaction. |
+| B1-03 | Concurrent signup, lost response, rollback/restart, active replacement and removed original key: verify atomic provenance, one account and stable subject. Earlier recorded operations resume even if the evaluator is down. Unregistered DIDs cannot consume admission or reserve an ID. OMATrust remains deferred. |
+| B2-01 | With a real OIDC broker, qualify trusted metadata, broker registration, authorization-code + PKCE on each link, SIWK signature only at the final provider, return hops and one authorized service consent. Reject unexpected endpoints, broker substitution, mismatched client ID, callback, state or issuer, and challenges from another transaction. Re-run the direct route. |
+| B2-02 | Surface structured signup denial, upstream outage and terminal errors across client bindings without leaking bodies. Real fresh signatures report their actual auth_time. Changing the broker's display metadata or replacing a key preserves the account subject under the same registration. |
+
+Record commands, pinned versions and actual results here before completion. The real consuming-service interoperability gate is additional evidence. These rows do not change any previous phase to passed.
+
 ## 1. Scope and stopping point
 
 Implement the login extension in [spec.md](spec.md), through locally validated code ready for review and integration. The spec implements Sign-In with Key ([SIWK](../../../specs/sign-in-with-key.md)); where SIWK changed a detail, the tests follow SIWK and cite it as "SIWK §n". Where SIWK leaves an issue open, the tests follow the implementation choice in spec §17.1 (D23). [orchestration.md](orchestration.md) owns GitHub identities, pushes, pull requests, reviews, merges, CI activation, publishing, and deployment. This plan does not execute or authorize those operations. Its phase status is implementation status, not merge or deployment status.

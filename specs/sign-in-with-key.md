@@ -229,7 +229,7 @@ It MUST also contain the SIWK parameters, which tell agents where to send signed
 | `siwk_key_authorization_endpoint` | REQUIRED | URL for authorizing a new device key ({{add-device}}). |
 | `siwk_key_enrollment_endpoint` | REQUIRED | URL for enrolling a new device key ({{add-device}}). |
 | `siwk_key_removal_endpoint` | REQUIRED | URL for removing a device key ({{remove-device}}). |
-| `siwk_admission_types_supported` | REQUIRED | JSON array of admission types the provider accepts ({{admission}}). An empty array means the provider requires no admission. |
+| `siwk_admission_types_supported` | REQUIRED | JSON array of types accepted in the request's `admission` member ({{admission}}). An empty array means the provider accepts no such types. It makes no claim about eligibility or provider-side checks. |
 {: title="SIWK metadata parameters"}
 
 ## Service Registration {#registration}
@@ -430,7 +430,7 @@ An agent creates an account by sending a request of type `RegisterRequest` to `s
 : OPTIONAL. A label for this key.
 
 `admission`:
-: The admission the provider's policy requires ({{admission}}). Absent if the provider requires none.
+: OPTIONAL. Evidence or an admission procedure selected by the agent ({{admission}}). A provider may evaluate a signed request that omits this member.
 
 ~~~ json
 {
@@ -470,7 +470,7 @@ This document defines two types: `issuer` ({{admission-token}}) and `approval` (
 
 An admission type decides only whether an account may be created. It never reserves a key or an account for anyone. A provider MUST record on the account what admitted it, so that the operator can find every account a given source admitted.
 
-A provider whose policy requires no admission accepts requests without `admission`. Such a policy is suitable only for testing.
+A provider MAY evaluate eligibility using information it obtains independently of the agent. Omitting `admission` requests signup under the provider's policy and conveys no evidence of eligibility. Accepting every new key without an eligibility check is suitable only for testing. A provider MUST NOT create an account on a failed required check. A completed decision to deny signup returns `signup_closed`; temporary failure of a required external check returns `upstream_unavailable`. Invalid supplied evidence retains its defined error. The selection, composition and implementation of provider-side checks and the conveyance of evidence to a decision service are outside this protocol.
 
 ### Admission Tokens {#admission-token}
 
@@ -534,8 +534,10 @@ An agent signing in through the authorization code flow acts as the user agent. 
 1. starts sign-in at a service it chose, by the service's own means. If those means make the agent an OAuth client of the service, as a native app is {{RFC8252}}, the agent records the redirect URI it registered and sent for this sign-in: its callback ({{callback}});
 2. follows HTTP redirects ({{RFC9110}}, Section 15.4), up to a limit it sets. It first checks each redirect target against its callback; any other target it follows only if it is an `https` URL, and it stops at any other;
 3. stores and returns cookies as a user agent does {{RFC6265}}, for the duration of that one sign-in, and discards them afterwards unless the service's session lives in them;
-4. on reaching a URL whose origin and path equal the `authorization_endpoint` of a provider it trusts for this service ({{finding}}), requests it as described above, and checks that the response's `issuer` is that provider and, where the agent knows it, that `client_id` is the service it set out to sign in to;
+4. on reaching a URL whose origin and path equal the `authorization_endpoint` of a provider it trusts for this service ({{finding}}), requests it as described above, and checks that the response's `issuer` is that provider and, where the agent knows it, that `client_id` matches the registration expected for this sign-in (the intermediary's registration in a brokered flow);
 5. signs the `request_id`, follows `redirect_to` under the same rules, and continues until it reaches its callback or a response that is not a redirect.
+
+A service can trust an intermediary that is itself a registered OIDC client of the SIWK provider. In that case the expected client at the SIWK authorization endpoint is the intermediary's registration. Before signing, the agent MUST establish that this intermediary, registration and provider belong to the sign-in it initiated, using configuration or discovery obtained from a source it already trusts for the service ({{finding}}). A redirect alone MUST NOT expand that trust. An implementation without an established route MUST stop. The service's means of signaling the requested authentication method and publishing this association are deployment choices.
 
 What the agent receives from the service at the end is the service's own.
 
@@ -590,7 +592,7 @@ SIWK endpoints respond to errors with a JSON object containing `error`, a code f
 | 403 | `client_unknown` | `client_id` is not registered for this flow |
 | 403 | `authorization_request_invalid` | `request_id` is unknown, expired, or already completed |
 | 403 | `admission_invalid` | The admission does not admit this request |
-| 403 | `signup_closed` | No admission type the provider accepts admits the request |
+| 403 | `signup_closed` | The provider's signup policy denies this new account |
 | 403 | `account_locked`, `account_pending`, `account_deactivated` | The account cannot sign in |
 | 409 | `key_already_enrolled` | The key is enrolled on this provider, in another account or under another name than the request gives |
 | 409 | `account_id_reserved` | This signup would reuse an account ID already reserved by an earlier signup; the key has no active enrollment or resumable signup that authorizes returning that account |
@@ -770,6 +772,8 @@ This document requests a new registry, "SIWK Admission Types", with the policy S
 9. Venue: the OpenID Foundation (as an OpenID Connect extension) or the IETF.
 10. Shared Signals events in addition to back-channel logout.
 11. Whether this profile should require services to support back-channel logout, or a maximum session lifetime, rather than leave both to each operator's registration policy ({{logout}}).
+12. Whether to standardize composition of provider-side checks with agent-carried evidence, including evidence verification locally or by a decision service.
+13. Whether to standardize broker-route discovery and an authentication-context identifier for key-required flows across deployments.
 
 # Document History
 
