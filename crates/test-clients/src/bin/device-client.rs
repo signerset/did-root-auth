@@ -18,31 +18,39 @@ struct Software {
 }
 #[async_trait]
 impl Signer for Software {
-    fn public_jwk(&self) -> Result<Value, Error> {
+    fn public_jwk(&self) -> Result<Value, SignerError> {
         let mut key = self.private.clone();
-        key.as_object_mut().ok_or(Error::Signature)?.remove("d");
+        key.as_object_mut()
+            .ok_or(SignerError::Misconfigured)?
+            .remove("d");
         Ok(key)
     }
-    async fn sign(&self, bytes: &[u8]) -> Result<PlatformSignature, Error> {
+    async fn sign(&self, bytes: &[u8]) -> Result<PlatformSignature, SignerError> {
         if let Some(path) = &self.marker {
-            fs::write(path, "signer entered").map_err(|_| Error::Signature)?;
+            fs::write(path, "signer entered").map_err(|_| SignerError::Failed)?;
             tokio::time::sleep(Duration::from_secs(120)).await;
         }
         let secret = URL_SAFE_NO_PAD
-            .decode(self.private["d"].as_str().ok_or(Error::Signature)?)
-            .map_err(|_| Error::Signature)?;
+            .decode(
+                self.private["d"]
+                    .as_str()
+                    .ok_or(SignerError::Misconfigured)?,
+            )
+            .map_err(|_| SignerError::Misconfigured)?;
         match self.private["crv"].as_str() {
             Some("Ed25519") => {
-                let key = SigningKey::from_bytes(&secret.try_into().map_err(|_| Error::Signature)?);
+                let key = SigningKey::from_bytes(
+                    &secret.try_into().map_err(|_| SignerError::Misconfigured)?,
+                );
                 Ok(PlatformSignature::Raw(key.sign(bytes).to_bytes()))
             }
             Some("P-256") => {
-                let key =
-                    p256::ecdsa::SigningKey::from_slice(&secret).map_err(|_| Error::Signature)?;
+                let key = p256::ecdsa::SigningKey::from_slice(&secret)
+                    .map_err(|_| SignerError::Misconfigured)?;
                 let sig: p256::ecdsa::Signature = key.sign(bytes);
                 Ok(PlatformSignature::P256Der(sig.to_der().to_bytes().to_vec()))
             }
-            _ => Err(Error::Signature),
+            _ => Err(SignerError::Misconfigured),
         }
     }
 }

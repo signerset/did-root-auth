@@ -28,6 +28,7 @@ use url::Url;
 
 mod admin;
 mod clients;
+mod evaluation;
 mod oauth;
 const COMPLETION: &str = "/did-root-auth/v1/authorize";
 mod keys;
@@ -108,6 +109,7 @@ pub struct Provider {
     base_url: String,
     service: Option<Arc<dyn Integration>>,
     admissions: AdmissionKeys,
+    evaluator: Option<evaluation::Evaluator>,
     admin_hash: Option<[u8; 32]>,
     max_admission_seconds: u32,
     skew: u32,
@@ -212,6 +214,11 @@ impl Provider {
             env::var("DID_LOGIN_SIGNUP_MODES").ok().as_deref(),
             env::var("DID_LOGIN_DEVELOPMENT").as_deref() == Ok("true"),
         )?;
+        let evaluator = config
+            .admission
+            .contains(&Mode::Evaluation)
+            .then(evaluation::Evaluator::from_environment)
+            .transpose()?;
         let base_url = env::var("DID_LOGIN_BASE_URL").unwrap_or(issuer);
         let base = Url::parse(&base_url).map_err(|_| "invalid base URL")?;
         if base.origin() != config.issuer.origin()
@@ -263,6 +270,7 @@ impl Provider {
             config,
             base_url,
             admissions,
+            evaluator,
             keys: keys::PrivateKeys::open(&database).await?,
             request_seconds: number("DID_LOGIN_REQUEST_TTL", 120, 1, 600)?,
             code_seconds: number("DID_LOGIN_CODE_TTL", 60, 1, 60)?,
@@ -323,6 +331,14 @@ impl Provider {
         self.database.prune_nonces(time).await?;
         self.purge_oauth().await?;
         let client = self.database.connect().await?;
+        // A cancelled signup may never be retried. Drop its expired applicant data.
+        client
+            .execute(
+                "UPDATE signup_evaluation_slots SET did=NULL, ticket=NULL, expires_at=NULL
+            WHERE expires_at<=clock_timestamp()",
+                &[],
+            )
+            .await?;
         let mut unavailable = false;
         for row in client
             .query(
@@ -356,21 +372,45 @@ impl Provider {
         }
         Ok(())
     }
+    async fn resume_signup(
+        &self,
+        guard: &mut Guard,
+        name: Option<&str>,
+        nonce: &Nonce<'_>,
+        time: i64,
+    ) -> Result<Option<Value>, Problem> {
+        if guard.signup_retry(name).await?.is_none() {
+            return Ok(None);
+        }
+        let op = guard
+            .signup(name, None, self.service.is_some(), nonce, time)
+            .await?;
+        Ok(Some(self.result(guard, op, time).await?))
+    }
+
     async fn register(
         &self,
         signed: &did_sig::Verified,
         nonce: &Nonce<'_>,
         time: i64,
     ) -> Result<Value, Problem> {
+        if self.evaluator.is_some() && signed.body.get("admission").is_some() {
+            return Err(Error::AdmissionInvalid.into());
+        }
         let name = optional_string(&signed.body, "username")?;
         optional_string(&signed.body, "device_display_name")?;
+        // Bound signup DB phases before opening a socket. Ordinary login, refresh
+        // and other handlers never compete for these evaluation-mode permits.
+        let _capacity = self
+            .evaluator
+            .as_ref()
+            .map(|e| e.signup_capacity.try_acquire())
+            .transpose()
+            .map_err(|_| Error::UpstreamUnavailable)?;
         let mut guard = self.database.lock(&signed.canonical_did).await?;
         let backend = self.backend();
-        if guard.signup_retry(name).await?.is_some() {
-            let op = guard
-                .signup(name, None, backend.is_some(), nonce, time)
-                .await?;
-            return self.result(&mut guard, op, time).await;
+        if let Some(result) = self.resume_signup(&mut guard, name, nonce, time).await? {
+            return Ok(result);
         }
         let override_keys = if self.config.admission.contains(&Mode::Issuer) {
             self.stored_keys().await?
@@ -415,6 +455,26 @@ impl Provider {
                 return Err(Error::AdmissionRequired.into());
             }
             Some(_) => return Err(Error::AdmissionInvalid.into()),
+            None if let Some(evaluator) = &self.evaluator => {
+                let ticket = guard.begin_evaluation().await?;
+                drop(guard);
+                let decision = evaluator
+                    .evaluate(&self.issuer(), &signed.canonical_did)
+                    .await;
+                guard = self.database.lock(&signed.canonical_did).await?;
+                guard.finish_evaluation(&ticket).await?;
+                if now() > nonce.retain_through {
+                    return Err(did_sig::Error::SignatureExpired.into());
+                }
+                if let Some(result) = self.resume_signup(&mut guard, name, nonce, now()).await? {
+                    return Ok(result);
+                }
+                decision?;
+                Admission::Evaluation {
+                    endpoint: evaluator.endpoint.as_str(),
+                    time: now(),
+                }
+            }
             None if self.config.admission.contains(&Mode::Approval) => Admission::Approval,
             None if self.config.admission.contains(&Mode::Open) => Admission::Open,
             None => return Err(Error::AdmissionRequired.into()),
@@ -689,7 +749,7 @@ async fn discovery(State(provider): State<Arc<Provider>>) -> Json<Value> {
         .filter_map(|mode| match mode {
             Mode::Issuer => Some("issuer"),
             Mode::Approval => Some("approval"),
-            Mode::Open => None,
+            Mode::Open | Mode::Evaluation => None,
         })
         .collect::<Vec<_>>();
     let mut metadata = json!({"issuer":issuer,"siwk_versions_supported":["1"],

@@ -5,17 +5,23 @@ Status: P0 locally validated. See the completion record for subsequent work.
 
 ## Additional signup and broker qualification
 
-Proposed, unimplemented. Existing phase evidence applies to direct sign-in. Run B1 and B2 independently before a real broker integration. SIWK defines the external behavior and the [MVP spec](spec.md) defines this implementation profile.
+B1 applies to the selected direct profile. B2 broker qualification is deferred until a relying party selects it. Existing MVP phase evidence applies to direct sign-in. SIWK defines the external behavior and the [MVP spec](spec.md) defines this implementation profile.
 
 | ID | Acceptance |
 | --- | --- |
 | B1-01 | Verify discovery and signup without agent-carried evidence. Empty metadata with an external evaluator still denies an unknown key. Reject mixed modes, unsolicited evidence and production open admission. Run existing issuer/approval tests. |
 | B1-02 | Verify the exact AuthZEN request and RFC 9421 signature including target, digest, tag, key, time window and HTTPS destination. Exercise valid decisions, authenticated caller with wrong resource, bad signature, timeout, redirect, malformed/ambiguous boolean, HTTP errors and unavailable service. Only true creates a record. Confirm denial/outage mapping and redaction. |
-| B1-03 | Concurrent signup, lost response, rollback/restart, active replacement and removed original key: verify atomic provenance, one account and stable subject. Earlier recorded operations resume even if the evaluator is down. Unregistered DIDs cannot consume admission or reserve an ID. OMATrust remains deferred. |
+| B1-03 | Concurrent signup, lost response, rollback/restart, active replacement and removed original key: verify atomic provenance, one account and stable subject. Upgrade the 005 schema with an issuer-admitted account and verify its stored subject and admission record after restart. Recorded operations resume even if the evaluator is down. Unregistered DIDs cannot consume admission or reserve an ID. OMATrust remains deferred. |
+| B1-04 | Hold the four shared evaluation slots open. Verify no database session or DID lock is held by a waiting evaluation, a second request for the same DID gets 409, other new requests get temporary unavailability, and existing account sign-in and resumption succeed. Release, retry, cancel and recover an expired slot. Check a raced enrollment/reservation and that stale decisions cannot create accounts. |
+| B1-05 | Rehearse issuer-preserving infrastructure moves and secret rotation with existing stored subjects, removed keys and the same sector. A changed issuer/sector needs an explicit migration. Check JWKS overlap, independent offline subject-secret recovery, refusal for a wrong issuer, truncated or different key, and coordinated restoration of stored subjects. |
 | B2-01 | With a real OIDC broker, qualify trusted metadata, broker registration, authorization-code + PKCE on each link, SIWK signature only at the final provider, return hops and one authorized service consent. Reject unexpected endpoints, broker substitution, mismatched client ID, callback, state or issuer, and challenges from another transaction. Re-run the direct route. |
 | B2-02 | Surface structured signup denial, upstream outage and terminal errors across client bindings without leaking bodies. Real fresh signatures report their actual auth_time. Changing the broker's display metadata or replacing a key preserves the account subject under the same registration. |
 
-Record commands, pinned versions and actual results here before completion. The real consuming-service interoperability gate is additional evidence. These rows do not change any previous phase to passed.
+**B1 local validation, 2026-12-04**
+
+- `scripts/check stack --phase P3` ran the storage migrator twice. It applied migration 006 once. The released 005 schema contained an issuer-admitted account with a stored pairwise subject. The account, admission provenance and exact subject survived the upgrade and PostgreSQL restart. All four evaluation slots existed. `scripts/check stack --phase P4`, `P5`, `P6` and `P7` passed issuer signup, enrollment, operator approval and client restart checks. The Rust workspace library tests and Clippy passed.
+- After `cargo build --locked -p did-login --bin did-login`, the consuming decision service ran `node scripts/test-local-postgres.mjs evaluation`. Both signing algorithms passed against real did-login replicas, TLS and PostgreSQL. Four waiting decisions held zero database sessions. Duplicate, overflow, timeout, stale response and replica failure cases reached their specified outcomes. A database error rolled back signup. Retry created one account with its admission record. After restart the enrolled replacement worked with the evaluator offline and the removed original key could not reclaim the account. The homeserver’s H1 test separately covers returning sign-in, refresh and encrypted delivery during pending evaluations.
+- `scripts/check unit --phase P6A` and `scripts/check stack --phase P6A` exercised the [subject-secret check](../../operations/secrets.md#subject-secret-backup-and-restore) and stored-subject continuity. The checker refused the wrong key and issuer. Keycloak completed the real exchange, and stored subjects survived key rotation and restart in both provider configurations. The production backup on replacement infrastructure and verification with existing relying parties remain operator gates. B2 broker interoperability is deferred.
 
 ## 1. Scope and stopping point
 
@@ -71,7 +77,7 @@ For the future deployment orchestrator, there are useful rollout boundaries, but
 
 | Future boundary | Artifact this plan prepares | External work, not performed here |
 |---|---|---|
-| A. Service foundation | None here: each integration's project prepares its service (for Matrix, did-chat's sign-in integration plan) | That project's plan |
+| A. Service foundation | None here: each integration's project prepares its service (for Matrix, did-chat's MVP plan) | That project's plan |
 | B. Login extension | did-login as a library with migrations, the image build recipe, the integration conformance tests, and a smoke runner | Each integration's project builds its did-login image; applying migrations, starting it beside the service, validating signed login, and enabling the signup policy follow that project's deployment |
 | C. Client distribution | None here: did-chat builds the client packages (spec D16) | did-chat's plan |
 
@@ -104,7 +110,7 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 
 ## 5. P1 — Integration interface, test integration, and conformance tests
 
-**Dependencies:** P0. **Status:** `code_complete`. The Matrix stack and MAS feasibility gate P1 held before D17 moved to did-chat's sign-in integration plan (I1).
+**Dependencies:** P0. **Status:** `code_complete`. The Matrix stack and MAS feasibility gate P1 held before D17 moved to did-chat's MVP plan (I1).
 
 **Entry:** spec §7.1 and §16 read.
 
@@ -284,7 +290,7 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 
 ## 9. P5 — did-login: adding and removing devices, integration operations
 
-**Dependencies:** P4. **Status:** `code_complete` for the current operator scope. The Matrix cross-signing reset tests moved to did-chat's sign-in integration plan (I2-06, I2-07).
+**Dependencies:** P4. **Status:** `code_complete` for the current operator scope. The Matrix cross-signing reset tests moved to did-chat's MVP plan (I2-06, I2-07).
 
 **Entry:** P4 exit passes.
 
@@ -385,7 +391,7 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 
 ## 11. P7 — Client sign-in library and test clients
 
-**Dependencies:** P4; P7-18 also needs P5, and P7-19 to P7-24 need P6A. Runs alongside P5, P6, and P6A. **Status:** `code_complete` within the current scope. The Matrix SDK, encryption, and verification tests P7 held before D17 moved to did-chat: its MVP plan's P1 and its sign-in integration plan's I3.
+**Dependencies:** P4; P7-18 also needs P5, and P7-19 to P7-24 need P6A. Runs alongside P5, P6, and P6A. **Status:** `code_complete` within the current scope. The Matrix SDK, encryption, and verification tests P7 held before D17 moved to did-chat: its MVP plan's P1 and I3.
 
 **Entry:** actual did-login API available locally.
 
@@ -409,7 +415,7 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 | P7-11 | Moved to did-chat's MVP plan (P1-09): standard verification by QR code and emoji comparison. | — |
 | P7-12 | Moved to did-chat's MVP plan (P1-05): room keys only for cross-signed devices. | — |
 | P7-13 | Moved to did-chat's MVP plan (P1-14): an enrolled device is cross-signed and then receives room keys. | — |
-| P7-14 | Moved to did-chat's sign-in integration plan (I3-01): renewal keeps the Matrix device and identity keys. | — |
+| P7-14 | Moved to did-chat's MVP plan (I3-01): renewal keeps the Matrix device and identity keys. | — |
 | P7-15 | Moved to did-chat's MVP plan (P1-06): `VerifiedUserChangedIdentity`. | — |
 | P7-16 | Moved to did-chat's MVP plan (P1-08): no server-side key backup, and encrypted rooms. | — |
 | P7-17 | Test clients sign up through both MVP admissions and both DID suites, retry with the same admission after a lost response, and renew without an admission token. AC-3 | CI |
@@ -421,8 +427,9 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 | P7-23 | During one sign-in, the library keeps and returns the cookies a test service sets across its redirects, follows redirects only to `https` URLs and only up to its limit, stops at the client's own callback (P7-24), and reports a service that answers with a page instead of a redirect as needing a browser. SIWK §3.6.1 | CI |
 | P7-24 | The library reads query-mode callbacks for native loopback/private-use URIs and fragment-mode callbacks for HTTPS, without requesting the callback. Match the registered scheme, host, port and path exactly; query mode preserves registered query parameters, while fragment mode requires everything before the fragment to match exactly. Reject wrong state, unexpected response modes, duplicate/ambiguous parameters, and non-callback HTTP redirects, including changed ports or paths. Include callbacks with existing query parameters. SIWK §3.6.1.1, spec §9, D27 | CI |
 | P7-25 | The opt-in post-proof continuation preserves the original cookie jar and first redirect. An unsolicited pre-proof page requires a browser. A submission is single-use, remains on the service origin and rejects provider reentry, insecure navigation and unexpected fragments. Native callbacks are consumed locally. | CI |
+| P7-26 | Check the sign-in failure kind and optional status, Retry-After and code for HTML, empty, oversized, malformed and JSON replies. Check HTTP 500–599 against the OAuth `server_error` category, including the signed-signup exception for 503 `upstream_unavailable`. Exercise the same 503 at discovery, authorization and other signed requests. Distinguish a wrong URL, provider rejection, each signer callback outcome and an OS randomness failure. Check that only a provider can supply an admission answer and that diagnostics omit response bodies. §9 | CI, client unit tests |
 
-**Exit:** P7-01 to P7-03, P7-05 to P7-08, P7-17, P7-18, and P7-19 to P7-25 pass, and the signer interface supports P-256 without exporting a platform key. Real Secure Enclave and background execution are an iOS integration gate, not claimed by software-signer tests. **Evidence:** status line.
+**Exit:** P7-01 to P7-03, P7-05 to P7-08, P7-17, P7-18, and P7-19 to P7-26 pass, and the signer interface supports P-256 without exporting a platform key. Real Secure Enclave and background execution are an iOS integration gate, not claimed by software-signer tests. **Evidence:** status line.
 
 ## 12. P8 — Integrated acceptance (the §16 gate)
 
@@ -481,7 +488,7 @@ The Phase 0 in orchestration §12 (the ruleset and the permission checks on a th
 | Services read the standards differently (audience, algorithms, claims) | A service needs settings beyond the defaults | P2B proves a widely used service by configuration only early; P6A-14 repeats the proof with the complete implementation. Registration sets algorithm and subject type per service. `aud` is always the `client_id` (D21), so a service that needs another audience waits on SIWK open issue 6 |
 | did-login's token-signing keys leak | Anyone could sign in as any account at every service that trusts the deployment | Keys stay inside did-login (P6A-13), rotate through the key set, and sign short-lived tokens; an HSM later |
 
-The risks of MAS personal sessions, introspection caching, MAS upgrades, and MAS locks moved to did-chat's sign-in integration plan with D17; the risk of a running SDK client not taking a new token moved to did-chat's MVP plan.
+did-chat’s MVP plan records the risks of MAS personal sessions, introspection caching, MAS upgrades and locks (D17), and of a running SDK client missing a new token.
 
 ## 15. Cross-repository work
 
@@ -507,7 +514,7 @@ Each item belongs to that repository's own spec and plan (spec §15).
 | P5 | code_complete | `scripts/check ci --phase P5` passed the startup route-collision check and real-stack enrollment/removal scenarios, including restricted codes, replay, a locked-account retry, service observation, interrupted removal and reconciliation. A replacement key retained the original account and user. Re-enrolling an original key required a fresh authorization. OMATrust portions remain deferred. |
 | P6 | code_complete (current scope) | `scripts/check stack --phase P6` passed with and without the integration. The two live providers refused signed direct-token requests while pending and issued an ES256 ID token after approval. The same run covered the separate operator listener, bound recovery, removal, issuer limits, filtered bulk locking, interrupted operations, scheduled abandonment and refusal to configure approval with an incompatible integration. The OMATrust portions of P6-08/09 are deferred. |
 | P6A | code_complete (current scope) | Real configured Keycloak, an independent private_key_jwt relying party, PostgreSQL, key rotation and logout delivery passed. `scripts/check ci --phase P6A` passed with an opaque UserInfo bearer and signed ID token. OMATrust-specific checks are deferred. See [local OIDC evidence](oidc-evidence.md). |
-| P7 | code_complete (current scope) | On 2026-11-28 the pinned-toolchain workspace tests, formatter, Clippy and `scripts/check stack --phase P7` passed with reordered query-parameter coverage and native callback recognition after signed completion. The existing client returns `BrowserRequired` on an HTML page. The opt-in generic service-page continuation is exercised by the downstream relying party. `scripts/check ci --phase P7` passed with a real TLS provider, both device suites and separate native processes. Cases include signing DER, repeated issuer admission, signed enrollment, independent direct tokens, cookie-bound redirects, wrong client/issuer, callback modes and state, renewal after process death, and rejection of a stale writer. OMATrust admission and iOS device validation are external. P7-25 (2026-11-30): the client unit tests and `scripts/check ci --phase P7` passed. The stock relying-party integration in did-chat P1/I2 exercised the opt-in page, per-attempt jar and HTTPS fragment callback. |
+| P7 | code_complete (current scope) | On 2026-11-28 the pinned-toolchain workspace tests, formatter, Clippy and `scripts/check stack --phase P7` passed with reordered query-parameter coverage and native callback recognition after signed completion. The existing client returns `BrowserRequired` on an HTML page. The opt-in generic service-page continuation is exercised by the downstream relying party. `scripts/check ci --phase P7` passed with a real TLS provider, both device suites and separate native processes. Cases include signing DER, repeated issuer admission, signed enrollment, independent direct tokens, cookie-bound redirects, wrong client/issuer, callback modes and state, renewal after process death, and rejection of a stale writer. OMATrust admission and iOS device validation are external. P7-25 (2026-11-30): the client unit tests and `scripts/check ci --phase P7` passed. The stock relying-party integration in did-chat P1/I2 exercised the opt-in page, per-attempt jar and HTTPS fragment callback. On 2026-12-04, `scripts/check ci --phase P7` passed seven client unit tests and the signed TLS stack. P7-26 compared every HTTP 500–599 with the OAuth callback `server_error`, retained status and delay, and checked the signed-signup exception alongside the same 503 on other requests. The tests covered proxy bodies, SIWK refusals, local signer outcomes and OS randomness errors. |
 | P8 | not_started | P6A and P7 have passed within scope. Integrated acceptance is pending. The OMATrust hook is deferred by operator direction. |
 | P9 | not_started | Phase acceptance depends on P8. The separate standalone provider release image and its restart smoke test are recorded in [OIDC evidence](oidc-evidence.md). |
 

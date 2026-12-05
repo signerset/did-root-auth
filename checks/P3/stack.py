@@ -50,9 +50,32 @@ with tempfile.TemporaryDirectory(dir=parent,prefix="storage-") as directory:
             env=dict(os.environ,SIWK_TEST_DB_PORT=port,SIWK_TEST_DB_PASSWORD=password,SIWK_TEST_KEYS=json.dumps(keys))
             subprocess.run(["cargo","test","--locked","-p","test-clients","--test","persistence",name,
                             "--","--exact","--ignored","--nocapture"],env=env,check=True)
+        # Start with the released schema and an issuer-admitted account. Run the
+        # normal storage migration twice and restart the same database below.
+        sql_dir = Path("crates/did-login/migrations")
+        baseline = sorted(sql_dir.glob("00[1-5]_*.sql"))
+        assert [int(f.name[:3]) for f in baseline] == list(range(1, 6))
+        def sql(statement):
+            return docker("exec", "-i", container, "psql", "-XAtq", "-U", "postgres",
+                          "-v", "ON_ERROR_STOP=1", "-v", "account=" + keys[-1][0],
+                          input=statement, text=True, capture_output=True).stdout.strip()
+        sql("\n".join(f.read_text() for f in baseline) + """
+            CREATE TABLE siwk_migrations (version integer PRIMARY KEY);
+            INSERT INTO siwk_migrations SELECT generate_series(1,5);
+            INSERT INTO accounts(account_id,integrated,state,admission_mode,admission_issuer)
+              VALUES (:'account',false,'active','issuer','test-issuer');
+            INSERT INTO oidc_subjects VALUES (:'account','pairwise','mas.example',repeat('a',64));
+        """)
         test("durable_operations")
         docker("restart",container,stdout=subprocess.DEVNULL)
         ready()
         test("restart_preserves_reservations")
+        assert sql("""SELECT a.state, a.admission_mode, a.admission_issuer, a.admission_evaluated_at IS NULL, s.subject
+                      FROM accounts a JOIN oidc_subjects s USING(account_id)
+                      WHERE a.account_id=:'account' AND s.namespace='pairwise' AND s.sector='mas.example'""") == (
+                          "active|issuer|test-issuer|t|" + "a" * 64)
+        assert sql("SELECT string_agg(slot::text, ',' ORDER BY slot) FROM signup_evaluation_slots") == "1,2,3,4"
+        assert sql("SELECT count(*) FROM siwk_migrations WHERE version=6") == "1"
+        print("Issuer admission and stored pairwise subject survived the 005 upgrade and restart.")
     finally:
         docker("rm","--force","--volumes",container,stdout=subprocess.DEVNULL)

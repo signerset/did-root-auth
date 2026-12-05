@@ -25,6 +25,8 @@ Every runner accepts `--phase`. A selection without checks prints `no tests` and
 
 Build the standalone release image locally from the provider checkout with `docker build -f deploy/Dockerfile -t did-login:local .`. It runs the generic `did-login` binary as UID/GID 65532. Supply the configured private database and operator credential files readable by that UID, and persist `/var/lib/did-login` with its database across restarts. Include the image digest and source revision in the operator’s release record.
 
+For provider-side signup decisions, set `DID_LOGIN_SIGNUP_MODES=evaluation` as the sole mode. Set `DID_LOGIN_EVALUATION_URL` to the exact HTTPS AuthZEN endpoint and `DID_LOGIN_EVALUATION_KEY_FILE` to a dedicated Ed25519 or P-256 PKCS#8 PEM private key. Register its public canonical did:jwk with the decision service for this provider's issuer. A private CA can be added with `DID_LOGIN_EVALUATION_CA_FILE`. New applicants omit the admission field. A decision of false returns `signup_closed`; an unavailable or invalid response returns `upstream_unavailable`. The provider admits up to four concurrent decisions across replicas. It releases the PostgreSQL connection and the per-DID lock while waiting. See [provider key custody and rotation](docs/operations/secrets.md).
+
 The plan records the licence decision O4, operator witness and proof choices O11/O12, and the URL-to-key recheck policy O16. Test defaults for token lifetimes and pairwise subjects follow MVP §17.1. Matrix integration decisions belong to DID-chat.
 
 ## Integration conformance

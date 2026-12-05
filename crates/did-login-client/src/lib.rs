@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use did_sig::{Prepared, PublicKey};
 use rand::{RngCore, rngs::OsRng};
-use reqwest::{Client, Response, redirect};
+use reqwest::{Client, redirect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -18,43 +18,17 @@ mod redirects;
 mod store;
 pub use redirects::{Callback, ResponseMode, ServicePage, SignInResult, SignInStep};
 pub use store::{SessionStore, StoredSession};
-#[derive(Debug, PartialEq, Eq)]
-pub enum Error {
-    InvalidConfiguration,
-    InvalidResponse,
-    UntrustedDestination,
-    Signature,
-    Network,
-    Database,
-    BrowserRequired,
-    RedirectLimit,
-    CallbackMismatch,
-    Provider(String),
-}
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-impl std::error::Error for Error {}
-impl From<reqwest::Error> for Error {
-    fn from(_: reqwest::Error) -> Self {
-        Self::Network
-    }
-}
-impl From<rusqlite::Error> for Error {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::Database
-    }
-}
+mod failure;
+use failure::{Endpoint, document};
+pub use failure::{Error, Failure, FailureKind, SignerError, service_document};
 pub enum PlatformSignature {
     Raw([u8; 64]),
     P256Der(Vec<u8>),
 }
 #[async_trait]
 pub trait Signer: Send + Sync {
-    fn public_jwk(&self) -> Result<Value, Error>;
-    async fn sign(&self, message: &[u8]) -> Result<PlatformSignature, Error>;
+    fn public_jwk(&self) -> Result<Value, SignerError>;
+    async fn sign(&self, message: &[u8]) -> Result<PlatformSignature, SignerError>;
 }
 #[derive(Default, Clone)]
 pub struct Transport {
@@ -106,30 +80,8 @@ fn time() -> Result<i64, Error> {
 }
 fn random() -> Result<String, Error> {
     let mut b = [0; 32];
-    OsRng.try_fill_bytes(&mut b).map_err(|_| Error::Signature)?;
+    OsRng.try_fill_bytes(&mut b)?;
     Ok(URL_SAFE_NO_PAD.encode(b))
-}
-async fn document(mut response: Response) -> Result<Value, Error> {
-    let status = response.status();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if bytes.len().saturating_add(chunk.len()) > 256 * 1024 {
-            return Err(Error::InvalidResponse);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let v: Value = serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)?;
-    if !status.is_success() {
-        let code = v["error"]
-            .as_str()
-            .filter(|c| c.len() <= 64 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
-            .unwrap_or("unknown");
-        return Err(Error::Provider(code.to_owned()));
-    }
-    if !v.is_object() {
-        return Err(Error::InvalidResponse);
-    }
-    Ok(v)
 }
 pub struct DeviceClient {
     base: Url,
@@ -157,6 +109,7 @@ impl DeviceClient {
             http.get(format!("{issuer}/.well-known/openid-configuration"))
                 .send()
                 .await?,
+            Endpoint::Provider,
         )
         .await?;
         if metadata["issuer"].as_str() != Some(&issuer)
@@ -171,7 +124,7 @@ impl DeviceClient {
             "did:jwk:{}",
             URL_SAFE_NO_PAD.encode(supplied.to_string())
         ))
-        .map_err(|_| Error::Signature)?;
+        .map_err(|_| Error::InvalidConfiguration)?;
         let did = key.canonical_did();
         let device = Self {
             base,
@@ -254,21 +207,21 @@ impl DeviceClient {
             created,
             created + 60,
         )
-        .map_err(|_| Error::Signature)?;
+        .map_err(|_| Error::InvalidConfiguration)?;
         let message = prepared.message.as_bytes();
         let raw = match self.signer.sign(message).await? {
             PlatformSignature::Raw(s) => s,
             PlatformSignature::P256Der(data) if matches!(self.key, PublicKey::P256(_)) => {
                 p256::ecdsa::Signature::from_der(&data)
-                    .map_err(|_| Error::Signature)?
+                    .map_err(|_| Error::InvalidConfiguration)?
                     .to_bytes()
                     .into()
             }
-            _ => return Err(Error::Signature),
+            _ => return Err(Error::InvalidConfiguration),
         };
         self.key
             .verify(message, &raw)
-            .map_err(|_| Error::Signature)?;
+            .map_err(|_| Error::InvalidConfiguration)?;
         let sig = prepared.signature_header(&raw);
         let res = http
             .post(url)
@@ -279,7 +232,12 @@ impl DeviceClient {
             .body(bytes)
             .send()
             .await?;
-        document(res).await
+        let endpoint = if kind == "RegisterRequest" {
+            Endpoint::Signup
+        } else {
+            Endpoint::Provider
+        };
+        document(res, endpoint).await
     }
     async fn operation(
         &self,

@@ -574,6 +574,8 @@ How an account is recovered when every key is lost is the operator's policy. A p
 
 ## Retries {#retries}
 
+Provider-side admission applies to new signups. An existing enrolled key can authenticate without a new decision. A provider SHOULD isolate admission work so an unavailable decision service does not prevent authentication or resumption of a recorded signup. The client handles temporary admission unavailability within its own retry budget.
+
 A nonce stops one HTTP request from being replayed. A retry of the same operation is a new request, with a new signature and nonce. Signup and enrollment MUST be idempotent per key: a retry returns the earlier result while the enrollment it created is still active, and never re-creates a removed enrollment. A provider that is still processing an earlier request for the same key responds with `operation_in_progress` and a `Retry-After` header field.
 
 ## Errors {#errors}

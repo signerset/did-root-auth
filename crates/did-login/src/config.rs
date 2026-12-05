@@ -5,6 +5,7 @@ use url::Url;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Admission {
     Issuer,
+    Evaluation,
     Approval,
     Open,
 }
@@ -32,6 +33,7 @@ impl Config {
         if let Some(list) = admission.filter(|value| !value.is_empty()) {
             for mode in list.split(',').map(str::trim) {
                 modes.insert(match mode {
+                    "evaluation" => Admission::Evaluation,
                     "issuer" => Admission::Issuer,
                     "omatrust" => return Err("OMATrust signup is deferred in this release"),
                     "approval" => Admission::Approval,
@@ -40,6 +42,9 @@ impl Config {
                     _ => return Err("DID_LOGIN_SIGNUP_MODES contains an unknown mode"),
                 });
             }
+        }
+        if modes.contains(&Admission::Evaluation) && modes.len() != 1 {
+            return Err("evaluation cannot be combined with another signup mode");
         }
         Ok(Self {
             issuer,
@@ -63,6 +68,12 @@ mod tests {
         );
         assert!(Config::from_settings(origin, Some("open"), false).is_err());
         assert!(Config::from_settings(origin, Some("unrecognized"), true).is_err());
+        assert!(Config::from_settings(origin, Some("evaluation"), false).is_ok());
+        for mode in ["approval", "issuer", "open"] {
+            assert!(
+                Config::from_settings(origin, Some(&format!("evaluation,{mode}")), true).is_err()
+            );
+        }
         for unsupported in ["x402", "web-bot-auth", "app-attest"] {
             assert!(Config::from_settings(origin, Some(unsupported), true).is_err());
         }

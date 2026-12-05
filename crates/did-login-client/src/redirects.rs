@@ -148,9 +148,12 @@ pub struct ServicePage<'a> {
     remaining: usize,
 }
 
-fn redirect(res: &reqwest::Response) -> Result<(String, Url), Error> {
+async fn redirect(res: reqwest::Response) -> Result<(String, Url), Error> {
     if !matches!(res.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-        return Err(Error::InvalidResponse);
+        return Err(service_document(res)
+            .await
+            .err()
+            .unwrap_or(Error::InvalidResponse));
     }
     let location = res
         .headers()
@@ -194,7 +197,7 @@ impl ServicePage<'_> {
             if res.status().is_success() {
                 return Err(Error::BrowserRequired);
             }
-            let (raw, next) = redirect(&res)?;
+            let (raw, next) = redirect(res).await?;
             if let Some(done) = self.callback.parse(&raw, &next)? {
                 return Ok(done);
             }
@@ -274,6 +277,7 @@ impl DeviceClient {
                         .header(ACCEPT, "application/json")
                         .send()
                         .await?,
+                    Endpoint::Provider,
                 )
                 .await?;
                 if result["issuer"] != self.issuer || result["client_id"] != client_id {
@@ -327,7 +331,7 @@ impl DeviceClient {
                     remaining: 20 - hop,
                 })));
             }
-            (raw, current) = redirect(&res)?;
+            (raw, current) = redirect(res).await?;
             first_redirect.get_or_insert_with(|| current.clone());
         }
         Err(Error::RedirectLimit)

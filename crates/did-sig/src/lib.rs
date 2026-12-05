@@ -6,7 +6,7 @@ mod sign;
 pub use sign::Prepared;
 #[cfg(test)]
 mod tests;
-use json::object;
+pub use json::object;
 pub use key::PublicKey;
 pub use request::{Policy, Request, Verified, content_digest, verify};
 

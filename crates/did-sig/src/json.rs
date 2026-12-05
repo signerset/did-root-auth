@@ -28,7 +28,8 @@ impl<'de> Deserialize<'de> for Object {
         deserializer.deserialize_map(Members)
     }
 }
-pub(crate) fn object(bytes: &[u8]) -> Result<Map<String, Value>, super::Error> {
+/// Parse a protocol JSON object, rejecting duplicate top-level member names.
+pub fn object(bytes: &[u8]) -> Result<Map<String, Value>, super::Error> {
     serde_json::from_slice::<Object>(bytes)
         .map(|o| o.0)
         .map_err(|_| super::Error::InvalidRequest)

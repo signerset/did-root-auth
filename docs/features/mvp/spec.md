@@ -41,7 +41,7 @@ Every design statement carries one of these labels, explicitly or through its se
 
 The upstream versions checked for the Matrix integration are recorded in did-chat. The implementation pins exact versions (§14.2).
 
-**Operator** means whoever runs a did-login deployment (§14.4), for example the operator of a Matrix homeserver such as Wivity or another OMA3 member. An operator manages only the accounts of its own deployment: their signup policy, recovery, the services registered to accept its tokens (§7.12), and its admin API. Operators of other deployments have no say over them.
+**Operator** means whoever runs a did-login deployment (§14.4), such as a federation member running its own homeserver. An operator manages only the accounts of its own deployment: their signup policy, recovery, the services registered to accept its tokens (§7.12), and its admin API. Operators of other deployments have no say over them.
 
 ## 3. Decisions recorded so far
 
@@ -51,7 +51,7 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 |---|---|
 | D1 | Stay as close to standard Matrix as possible. A device key replaces the password; nothing else in the protocol changes. |
 | D2 | Every participant has its own Matrix account. An agent is a separate account linked to its owner only by client conventions, never another device on the owner's account. There is no bot-versus-human account type. |
-| D3 | did-root-auth has no dependency on an external account system. Accounts are MAS users. An operator may connect an external login (for example SignerSet) to MAS for recovery, as ordinary MAS configuration. |
+| D3 | did-root-auth has no dependency on an external account system. Each provider account belongs to its deployment. Integrations choose how they bind the provider identity to local users. |
 | D4 | Sign-in uses the RFC 9421 rules from the MPAS HTTP profile, lifted from MPAS's implementation and conformance vectors, under a did-root-auth tag (§6). It is not Web Bot Auth and does not use Cloudflare's library. The tag became `siwk-v1` with D20. |
 | D5 | The signed request names the account as well as the key. That different meaning is why did-root-auth has its own tag. |
 | D6 | The dID is only a sign-in credential. The earlier "dID signs the Matrix master key" binding is dropped. Matrix's own cross-signing establishes which devices to trust. |
@@ -77,7 +77,7 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 | D26 | (2026-11-24) The account's permanent `account_id` is its original signup key's canonical `did:jwk`, not a separately generated identity. Current enrolled keys and root-authorized replacements may differ from that DID without changing the account or its subjects. The original key has no residual rights after removal, and its account ID is never reassigned. OIDC subjects are private derivations of the permanent account DID, stored once and encoded directly as 64 lowercase hexadecimal characters; even a public subject does not expose the raw DID (§5, §7.12). Root delegation remains future work. |
 | D27 | (2026-11-24) Callback recognition follows the service's established response mode: query or fragment, with exact registered callback matching, preservation of existing query parameters, and state validation. Reading a callback never sends a request to it (SIWK §3.6.1.1, §9). |
 | D28 | (2026-11-28) did-login has no process-wide request quota. Admission quotas and per-operation concurrency protections still apply. Operators can apply ingress limits at their trusted proxy. |
-| D29 | (2026-12-03) Add operator-configured AuthZEN evaluation for new signed signups and a trusted broker path for key sign-in. The no-evidence mode in §7.2 requires a positive decision. Existing admission formats remain valid under their configured policies. |
+| D29 | (2026-12-03, scope revised 2026-12-04) Add operator-configured AuthZEN evaluation for new signed signups on the direct path. Defer the optional broker route until a relying party selects and qualifies it. The no-evidence mode in §7.2 requires a positive decision. Existing admission formats remain valid under their configured policies. |
 
 ### 3.1 Differences from SIWK
 
@@ -240,7 +240,7 @@ Every operation must be safe to repeat, and the lookups must find what an earlie
 
 The integration holds whatever credential its service requires for this, for Matrix's fallback the MAS admin credential. That credential can mint sessions for any account, so with an integration did-login is the most sensitive component of a deployment and must be small, isolated, and audited (§14.4). Avoiding that is the main reason the integration is the fallback (§4.1).
 
-Every integration must pass did-root-auth's integration conformance tests (§16). A test integration in this repository, deliberately unlike any real service, runs did-login's own tests. Matrix connects as a registered service through MAS's upstream login, with an integration that maps an account to a MAS user and a session to a MAS personal session as its fallback; both are specified in did-chat (`docs/features/sign-in-integration/spec.md` there).
+Every integration must pass did-root-auth's integration conformance tests (§16). A test integration in this repository, deliberately unlike any real service, runs did-login's own tests. Matrix connects as a registered service through MAS's upstream login, with an integration that maps an account to a MAS user and a session to a MAS personal session as its fallback; both are specified in did-chat (`docs/features/mvp/spec.md` §13 there).
 
 ### 7.2 Signup
 
@@ -287,11 +287,13 @@ The client then uses the service as usual; for Matrix, it uploads device keys an
 
 A mode decides only whether an account may be created. It never reserves a dID or an account for anyone. did-login records on the account what admitted it, so an operator can find and lock every account a given issuer reference or subject admitted (§7.9).
 
-**External decision (proposed).** Configure an HTTPS policy decision point, the provider's own issuer identifier and a registered service signing key. The MVP evaluation-only configuration accepts a signed signup without `admission` and advertises an empty list of request admission types. Reject an unsolicited admission object. Reject ambiguous configuration combining evaluation with another signup mode at startup until composition semantics are specified. Existing issuer and operator approval deployments retain their behavior. The OMATrust verifier and evidence forwarding remain deferred. A future verifier can implement the same decision interface.
+**External decision (D29).** Configure an HTTPS policy decision point, the provider's own issuer identifier and a registered service signing key. The MVP evaluation-only configuration accepts a signed signup without `admission` and advertises an empty list of request admission types. Reject an unsolicited admission object. Reject ambiguous configuration combining evaluation with another signup mode at startup until composition semantics are specified. Existing issuer and operator approval deployments retain their behavior. The OMATrust verifier and evidence forwarding remain deferred. A future verifier can implement the same decision interface.
 
 After verifying possession and resolving existing operations and reserved account IDs, send one [AuthZEN Access Evaluation](https://openid.net/specs/authorization-api-1_0-final.html) for a new operation. The application's vocabulary is `subject.type=did`, `subject.id=<canonical signup DID>`, `action.name=signup`, `resource.type=siwk-provider`, and `resource.id=<this provider's exact issuer>`. Omit context. POST JSON to the configured evaluation URL. The service authentication profile uses HTTPS and [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) over `@method`, `@target-uri`, and a verified SHA-256 `content-digest`, in that order. Use the registered service key's public did:jwk as keyid, signed created/expires (maximum 60 seconds) and the application tag `authzen-evaluation-v1`. Use Ed25519 or P-256 with RFC 9421 algorithm encodings. Do not send the agent's signature, any user token, or an inter-service bearer secret. Trust the configured HTTPS destination, with no redirects. The exact target binds the decision-service audience independently of the provider named in the JSON.
 
-Only a valid HTTP 200 evaluation response with boolean `decision: true` permits creation. False gives `signup_closed`. HTTP/authentication failure, malformed response, timeout and outage fail closed as `upstream_unavailable`. Apply a bounded timeout, no cached grants and no alternate mode on failure. Reject duplicate/ambiguous decision fields. An ordinary denial discloses no membership or role. Do not hold a database transaction open over the network. Recheck uniqueness and earlier operations under the existing transaction rules. Persist the decision-service identifier, policy/action and time with the admitted account or durable signup operation, without recording request signatures. A retry of a recorded successful operation returns or resumes its outcome without a second grant. Provider-side evaluation alone never locks an existing account.
+Only a valid HTTP 200 evaluation response with boolean `decision: true` permits creation. False gives `signup_closed`. HTTP/authentication failure, malformed response, timeout and outage fail closed as `upstream_unavailable`. Apply a bounded timeout, no cached grants and no alternate mode on failure. Reject duplicate/ambiguous decision fields. An ordinary denial discloses no membership or role. Release the database connection and per-DID lock before calling the evaluator. Bound concurrent decisions and the database work of signed signup requests separately from login. An occupied decision slot for the same DID yields `operation_in_progress`; exhaustion by other DIDs yields `upstream_unavailable`. After reacquiring the lock, validate ownership of the decision, enrollment, account reservation and replay state before consuming a positive result. Interrupted evaluations expire and can be retried. The provider does not relay the evaluator’s rate-limit delay. Recheck uniqueness and earlier operations under the existing transaction rules. Persist the decision-service identifier, policy/action and time with the admitted account or durable signup operation, without recording request signatures. A retry of a recorded successful operation returns or resumes its outcome without a second grant. Provider-side evaluation alone never locks an existing account.
+
+The implementation allows eight evaluation-mode signup handlers per process and four outstanding evaluation leases per provider database. Each lease lasts 15 seconds, longer than the five-second HTTP timeout. An expired lease is reusable without maintenance. Cleanup of a cancelled operation clears the applicant identifier. A finishing request must own the current lease before using its result. The consuming deployment sets a separate PostgreSQL role budget with space for existing sign-in and its other services.
 
 **Admission tokens (`issuer`).** **Proposed.** A service the operator trusts, such as the backend of an app people sign in to, issues an admission token after applying its own account controls. did-login learns nothing else about that service, so did-root-auth does not depend on its account system (D3). The operator configures each trusted issuer with an identifier, its public keys, and a signup limit.
 
@@ -386,7 +388,7 @@ Each is a `POST` under `/did-root-auth/v1/`, at a path the integration names tha
 **Decided:** recovery is an operator decision. did-root-auth provides the mechanisms; it does not choose for operators.
 
 - An operator can issue an enrollment code for an account through did-login's admin API after verifying the person by its own means. The new device redeems it with `/keys/enroll`, signed by its own key (§7.4), so even an operator never enrolls a key that nobody has shown it holds.
-- An integration may accept the service's own login, such as email or an upstream identity provider like SignerSet, as authorization to issue an enrollment code; for Matrix, a MAS browser session (did-chat). **Proposed for a later milestone.**
+- An integration may accept the service's own login, such as email or a registered upstream identity provider, as authorization to issue an enrollment code; for Matrix, a MAS browser session (did-chat). **Proposed for a later milestone.**
 - Without either, the person starts a new account.
 
 Recovering what the client kept, such as the Matrix account and room keys behind message history, is a client decision (D7).
@@ -486,6 +488,8 @@ Registration is operator configuration. did-login fetches nothing from a service
 
 **Subject generation (D26).** At first issuance, derive `sub` with HMAC-SHA-256 under a dedicated, randomly generated 256-bit provider secret, separate from token-signing keys. The input is the UTF-8 JSON Canonicalization Scheme (RFC 8785) encoding of `["siwk-sub-v1", "pairwise", sector, account_id]` for a pairwise subject, or `["siwk-sub-v1", "public", account_id]` for a public subject. Encode the 32 output bytes directly as 64 lowercase hexadecimal characters; never lowercase a DID or an existing subject. Domain separation keeps public and pairwise derivations distinct, and the secret prevents services from testing known DIDs against subjects.
 
+A deployment can move hosts by keeping the public issuer, sector, registrations and durable state. A renamed issuer is a separate OIDC identity namespace. Moving callback hosts requires an explicit migration or future standard sector-identifier support. Client key custody and the choice of an enrolled key for management are client policy. A synced signup key and a device-bound signer have identical authority while enrolled.
+
 Store the value once, by account and sector for pairwise subjects and by account for public subjects. Reuse it across device replacement, derivation-secret rotation, service deletion and re-registration in the same sector, and new clients in that sector. Enforce uniqueness between accounts within each subject namespace; a collision must fail issuance and be reported, never attach two accounts to one subject. Retain issued mappings or tombstones when accounts or registrations are retired. Backups preserve account-ID reservations, subject mappings, and the derivation secret. The same account DID at a different provider is still a different OIDC identity unless an explicit continuity mechanism authorizes relinking (SIWK §5.3).
 
 **ID tokens.** Each ID token is a JWT signed with one of its keys, named in `kid`, with these claims:
@@ -546,7 +550,23 @@ Each did-login deployment binds signatures to itself through `audience` (§5, §
 
 ## 9. Client sign-in library
 
-**Broker support (proposed).** Add an optional trusted route to the redirect client: the broker issuer, exact authorization endpoint and permitted transaction return endpoints/origins, its registered callback at did-login, and its client ID at did-login. Accept only the configured service, broker endpoints and final trusted provider in the expected sequence. Check exact issuer, expected upstream client and callback before signing. Keep cookies scoped to their origins and transaction, bind state at each client, and accept only the initiating native callback/response mode. Redirect hops do not inherit permission to submit consent forms. Only the pre-existing service-page contract can do that. The direct two-party route remains the default. Return typed SIWK errors to callers for setup retry decisions.
+The direct client exposes a sign-in failure kind, optional HTTP status, parsed Retry-After and optional protocol error code. Read the status even when a proxy returns HTML, an empty body or an oversized body. Use only the bounded error code from a JSON object. Discard response bodies and error descriptions when reporting a failure.
+
+| Kind | Client interpretation |
+|---|---|
+| `TemporarilyUnavailable` | Network failure, timeout, interrupted response, HTTP 429 or any HTTP 5xx, subject to the signed signup case below. This includes a 429 with either SIWK rate/limit code. A checked OAuth `server_error` or `temporarily_unavailable` also qualifies. |
+| `RefusedForNow` | SIWK signup responses 403 `signup_closed`, 409 `operation_in_progress`, and 503 `upstream_unavailable`. A busy SIWK operation also reports 409 `operation_in_progress` outside signup. At discovery, authorization and every other signed operation, HTTP 503 is `TemporarilyUnavailable` even with `upstream_unavailable`. Only an initial signup routine may retry the three admission answers automatically. |
+| `Refused` | The attempt cannot proceed with the supplied proof, account, enrollment, admission or operation. This includes the matching provider §7.8 signature, replay, identity, account, enrollment, admission, payment and conflict responses. A standard OAuth denial or interaction requirement also ends this attempt. |
+| `Misconfigured` | Bad configuration, trust or certificate validation, callback mismatch, redirect limit, unexpected page or response. Also covers an invalid signing key, malformed public JWK, wrong signature length or encoding, and a locally unverifiable signature. Includes `invalid_request`, `audience_mismatch`, `client_unknown`, an HTML 404, and otherwise unrecognized status/code combinations. |
+| `LocalStorage` | The client cannot open, lock or update its session store. |
+| `SignerUnavailable` | The platform signer reports that its key is temporarily inaccessible, for example while the device is locked. |
+| `SignerCancelled` | The user cancelled the platform request to use the key. |
+| `SignerFailed` | The platform signer failed without a more specific cause. |
+| `RandomUnavailable` | The operating system could not supply random bytes. |
+
+The signer reports the same typed causes for reading its public key and for signing. The client sends a signed request only after key lookup, signing and local proof validation succeed. The caller chooses whether to start another attempt after a device failure or an outage. A valid Retry-After can be a delay in seconds or an HTTP date. A missing or malformed header supplies no delay. A locally detected failure has no HTTP status or SIWK code. These kinds are client API values.
+
+**Broker support (deferred under D29).** Add an optional trusted route to the redirect client: the broker issuer, exact authorization endpoint and permitted transaction return endpoints/origins, its registered callback at did-login, and its client ID at did-login. Accept only the configured service, broker endpoints and final trusted provider in the expected sequence. Check exact issuer, expected upstream client and callback before signing. Keep cookies scoped to their origins and transaction, bind state at each client, and accept only the initiating native callback/response mode. Redirect hops do not inherit permission to submit consent forms. Only the pre-existing service-page contract can do that. The direct two-party route remains the default.
 
 **Implements** the agent's side of SIWK §3, including the redirect rules of §3.6.1 (Following Redirects).
 
@@ -583,7 +603,7 @@ The library keeps the account, device, and current token in a store the client p
 - let only one process renew at a time, with the others using the token it stores;
 - never let a late renewal response overwrite a newer token.
 
-Otherwise each process's renewal revokes the others' tokens, and they keep renewing. A candidate design, a renewal lease in the shared store, is in did-chat's agent-client research (`docs/features/agent-client/research.md` §6 there).
+Otherwise each process's renewal revokes the others' tokens, and they keep renewing. A candidate design, a renewal lease in the shared store, is in did-chat's agent-client research (`docs/research/agent-client.md` §6 there).
 
 ## 10. Agent client
 
@@ -698,7 +718,7 @@ The first gate proves sign-in on its own, against the test integration and, for 
 
 ### 16.1 Replay, substitution, concurrency, and crash scenarios
 
-**Proposed.** Each row is a test the slice must pass. Client-side scenarios moved to did-chat's agent-client research (`docs/features/agent-client/research.md` §11 there).
+**Proposed.** Each row is a test the slice must pass. Client-side scenarios moved to did-chat's agent-client research (`docs/research/agent-client.md` §11 there).
 
 | Area | Scenario | Expected result |
 |---|---|---|
@@ -843,7 +863,7 @@ Root authorization does not bypass the operator's admission policy. Naming a dev
 
 - Sign-In with Key (SIWK), the normative protocol: `specs/sign-in-with-key.md` (D20). Related efforts: `docs/research/related-efforts.md`.
 - Messaging specification: `did-chat/docs/features/mvp/spec.md` (D16).
-- Matrix integration: `did-chat/docs/features/sign-in-integration/spec.md` (D17).
+- Matrix integration: `did-chat/docs/features/mvp/spec.md` §13 (D17).
 - iOS client specification: `mpas-companions-ios/docs/features/mvp/spec.md` (§9 messaging).
 - MPAS HTTP profile: `mpas/specs/mpas-profile-http.md` §4.6; rationale in `mpas/docs/features/auth/decisions.md`.
 - RFC 9421 HTTP Message Signatures; RFC 9530 Digest Fields.

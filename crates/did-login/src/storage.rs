@@ -87,6 +87,7 @@ impl Database {
             include_str!("../migrations/003_administration.sql"),
             include_str!("../migrations/004_oidc.sql"),
             include_str!("../migrations/005_logout.sql"),
+            include_str!("../migrations/006_evaluation.sql"),
         ];
         for (index, source) in sources.iter().enumerate() {
             let version = (index + 1) as i32;
@@ -258,6 +259,10 @@ impl From<Row> for Operation {
 }
 
 pub enum Admission<'a> {
+    Evaluation {
+        endpoint: &'a str,
+        time: i64,
+    },
     Open,
     Approval,
     Issuer {
@@ -276,6 +281,7 @@ impl Admission<'_> {
         integrated: bool,
     ) -> Result<(), Error> {
         let (mode, issuer, reference) = match self {
+            Self::Evaluation { endpoint, .. } => ("evaluation", Some(*endpoint), Some("signup")),
             Self::Open => ("open", None, None),
             Self::Approval => ("approval", None, None),
             Self::Issuer {
@@ -290,8 +296,12 @@ impl Admission<'_> {
         } else {
             "active"
         };
-        tx.execute("INSERT INTO accounts(account_id,username,integrated,state,admission_mode,admission_issuer,admission_ref)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)",&[&account,&username,&integrated,&state,&mode,&issuer,&reference]).await?;
+        let evaluated_at = match self {
+            Self::Evaluation { time, .. } => Some(*time),
+            _ => None,
+        };
+        tx.execute("INSERT INTO accounts(account_id,username,integrated,state,admission_mode,admission_issuer,admission_ref,admission_evaluated_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",&[&account,&username,&integrated,&state,&mode,&issuer,&reference,&evaluated_at]).await?;
         if approval {
             let code = random_code()?[..10].to_string();
             tx.execute(
@@ -311,7 +321,7 @@ impl Admission<'_> {
                 .await?;
                 ("issuer", *issuer, *limit)
             }
-            Self::Open | Self::Approval => return Ok(()),
+            Self::Open | Self::Approval | Self::Evaluation { .. } => return Ok(()),
         };
         if limit < 1 {
             return Err(Error::LimitReached);
@@ -391,6 +401,46 @@ impl Guard {
             .await?
             .map(Operation::from)
             .ok_or(Error::Conflict)
+    }
+
+    /// Called under the DID lock. A ticket fences a delayed or cancelled decision.
+    pub async fn begin_evaluation(&self) -> Result<String, Error> {
+        if self.client.query_opt(
+            "SELECT 1 FROM signup_evaluation_slots WHERE did=$1 AND expires_at>clock_timestamp()",
+            &[&self.did],
+        ).await?.is_some() {
+            return Err(Error::InProgress);
+        }
+        let row = self
+            .client
+            .query_opt(
+                "WITH free AS (SELECT slot FROM signup_evaluation_slots
+             WHERE expires_at IS NULL OR expires_at<=clock_timestamp()
+             ORDER BY slot LIMIT 1 FOR UPDATE SKIP LOCKED)
+             UPDATE signup_evaluation_slots s SET did=$1, ticket=gen_random_uuid(),
+             expires_at=clock_timestamp()+interval '15 seconds'
+             FROM free WHERE s.slot=free.slot RETURNING s.ticket::text",
+                &[&self.did],
+            )
+            .await?
+            .ok_or(Error::UpstreamUnavailable)?;
+        Ok(row.get(0))
+    }
+
+    pub async fn finish_evaluation(&self, ticket: &str) -> Result<(), Error> {
+        let changed = self
+            .client
+            .execute(
+                "UPDATE signup_evaluation_slots SET did=NULL, ticket=NULL, expires_at=NULL
+             WHERE did=$1 AND ticket=$2::text::uuid AND expires_at>clock_timestamp()",
+                &[&self.did, &ticket],
+            )
+            .await?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(Error::UpstreamUnavailable)
+        }
     }
 
     /// Find active signup results and interrupted reservations before consulting admission.

@@ -95,7 +95,7 @@ Phases can run in parallel when `plan.md` marks them independent: neither depend
 | Merge to `main` | Repository ruleset (§6.1) | A pull request; CI checks pass; the latest push approved by a writer other than its author and its pusher |
 | Deploy to staging | CI on merge to `main` | The merge itself |
 | Deploy to production | GitHub Environment `production` with the operator as required reviewer (§6.3) | The operator approves the deployment job |
-| Agent action on a host (deploy, environment change, VM change, DNS) | MPAS policy on the host's bridge | The operator approves on the SignerSet app |
+| Agent action on a host (deploy, environment change, VM change, DNS) | MPAS policy on the host's bridge | The operator approves in the configured approval client |
 | Release of a client package | Ruleset on tags: only the operator can create release tags | The operator pushes the tag; CI publishes |
 
 Production deploys that CI performs use GitHub's own environment approval. Actions an agent performs through a host's MCP tools use MPAS. The split follows who acts: CI or an agent.
@@ -182,7 +182,7 @@ A pull-based alternative, where a job on the VM watches for new release tags, al
 
 **Used for:** the homeserver's server name and `/.well-known/matrix/server` delegation (did-chat spec §10.4). The domain is did-chat's open decision O8.
 
-**Current providers:** `wivity.com` and `oma3.org` use GoDaddy DNS; `signerset.com` uses Cloudflare.
+The participating operator records the authoritative DNS provider for its chosen domain in its deployment inventory.
 
 - **GoDaddy's official MCP server** is read-only domain search. It cannot change DNS records. Only community servers can.
 - **Cloudflare's official MCP server** (`https://mcp.cloudflare.com/mcp`) covers the whole Cloudflare API, DNS included. By default it exposes two tools, `search` and `execute`, where `execute` runs code against the API. An approval policy can't tell a read from a deletion by tool name, so for gated agent use the per-endpoint mode (reported as `?codemode=false`) is needed.
@@ -234,7 +234,7 @@ The two writers never share a computer or a token. If they did, one agent could 
 
 | Secret | Lives in | Who can use it |
 |---|---|---|
-| MAS and any required Synapse admin credential | Only for did-chat’s complete personal-session fallback; supplied to did-login alone on the homeserver VM (did-chat sign-in integration spec §4) | did-login |
+| MAS and any required Synapse admin credential | Only for did-chat’s complete personal-session fallback; supplied to did-login alone on the homeserver VM (did-chat MVP spec §13.2) | did-login |
 | Provider token-signing and subject-derivation secrets | The did-login host’s protected secret store; backed up with account-ID reservations and stored subject mappings (spec §7.12) | did-login |
 | Database passwords, Synapse signing key, MAS keys | The homeserver VM, on an encrypted data disk | The homeserver bundle |
 | Sygnal's Apple push credentials | Render secret environment variables | Sygnal |
@@ -291,7 +291,7 @@ Phase 0 is the setup this document describes (§12, stage 1).
 | V2 | With an empty bypass list, the ruleset blocks `alftom`, an admin, from pushing to `main` directly. | Push to `main` from the operator's computer and confirm it is refused. |
 | V3 | Prosper's classic token lacks the `workflow` scope, so GitHub refuses its pushes that change `.github/workflows`. | Read the token's scopes from the `X-OAuth-Scopes` header of any API response, then try such a push on the throwaway repository. |
 | V4 | GitHub Environment required reviewers are available for this repository's visibility and plan. Only needed if deploys run from CI (OD8). | Create the `production` environment and look for the setting. |
-| V5 | Fine-grained tokens can be used on `signerset` repositories by the agent accounts. GitHub generally limits outside collaborators to classic tokens on organization repositories, so the accounts may need to be organization members, and the organization must allow fine-grained tokens. Only needed if a classic token is replaced (§8). | Create a fine-grained token with `signerset` as resource owner. |
+| V5 | Fine-grained tokens can be used on the project repositories by the agent accounts. GitHub generally limits outside collaborators to classic tokens on organization repositories, so the accounts may need to be organization members, and the organization must allow fine-grained tokens. Only needed if a classic token is replaced (§8). | Create a fine-grained token with the repository organization as resource owner. |
 | V6 | Prosper's harness can poll GitHub for review requests, so it doesn't depend on Slack to be woken. | Run one review end to end. |
 
 ## 14. Why no orchestration framework

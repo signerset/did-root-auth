@@ -21,6 +21,19 @@ def run():
             try:
                 instance.up("open")
                 exercise(instance,"standalone" if standalone else "integrated",work)
+                # Exercise the operator checker on this stack's generated fixture key.
+                # Keep the recovery copy binary and private; the manifest is independent.
+                check = [str(ROOT/"scripts/subject-secret-check")]
+                manifest = work/"generation-1.check"
+                copy = work/"offline.subject"
+                original = subprocess.check_output(["docker", "exec", instance.project+"-did-login-1",
+                    "cat", "/var/lib/did-login/subject.secret"])
+                subprocess.run([*check, "record", instance.issuer, manifest], input=original, check=True)
+                with copy.open("xb") as output:
+                    copy.chmod(0o600)
+                    output.write(original)
+                with copy.open("rb") as recovered:
+                    subprocess.run([*check, "verify", instance.issuer, manifest], stdin=recovered, check=True)
                 subprocess.run(["docker","exec",instance.project+"-did-login-1","sh","-c",
                     "umask 077 && head -c 32 /dev/urandom > /var/lib/did-login/subject.next && mv /var/lib/did-login/subject.next /var/lib/did-login/subject.secret"],check=True)
                 instance.restart()
