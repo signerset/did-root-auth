@@ -461,8 +461,10 @@ impl Provider {
                 let decision = evaluator
                     .evaluate(&self.issuer(), &signed.canonical_did)
                     .await;
-                guard = self.database.lock(&signed.canonical_did).await?;
-                guard.finish_evaluation(&ticket).await?;
+                guard = self
+                    .database
+                    .complete_evaluation(&signed.canonical_did, &ticket)
+                    .await?;
                 if now() > nonce.retain_through {
                     return Err(did_sig::Error::SignatureExpired.into());
                 }

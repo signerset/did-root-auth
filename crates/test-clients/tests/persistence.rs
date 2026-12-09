@@ -34,6 +34,47 @@ async fn count(db: &Database, query: &str) -> i64 {
         .get(0)
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable PostgreSQL fixture"]
+async fn evaluation_completion_contention() {
+    let (db, keys) = fixtures();
+    let did = &keys[0][0];
+    let holder = db.lock(did).await.unwrap();
+    let ticket = holder.begin_evaluation().await.unwrap();
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while count(
+                &db,
+                "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+            )
+            .await
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(holder);
+    };
+    let (result, ()) = tokio::join!(db.complete_evaluation(did, &ticket), release);
+    let guard = result.unwrap();
+    assert!(matches!(db.lock(did).await, Err(Error::InProgress)));
+    let next = guard.begin_evaluation().await.unwrap();
+    // A holder outlasting the five-second DB lock timeout must not strand the ticket.
+    assert!(matches!(
+        db.complete_evaluation(did, &next).await,
+        Err(Error::InProgress)
+    ));
+    let replacement = guard.begin_evaluation().await.unwrap();
+    drop(guard);
+    assert!(matches!(
+        db.complete_evaluation(did, &next).await,
+        Err(Error::UpstreamUnavailable)
+    ));
+    db.complete_evaluation(did, &replacement).await.unwrap();
+}
+
 async fn race_nonce(db: &Database, did: &str) {
     async fn insert(db: &Database, did: &str) -> Result<(), Error> {
         let mut client = db.connect().await?;

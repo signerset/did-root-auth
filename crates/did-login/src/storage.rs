@@ -108,44 +108,54 @@ impl Database {
         Ok(())
     }
 
-    pub async fn lock(&self, did: &str) -> Result<Guard, Error> {
-        let canonical = PublicKey::from_did(did)
+    async fn guard_connection(&self, did: &str) -> Result<Guard, Error> {
+        let did = PublicKey::from_did(did)
             .map_err(|_| Error::InvalidRequest)?
             .canonical_did();
-        let client = self.connect().await?;
-        let acquired: bool = client
+        Ok(Guard {
+            client: self.connect().await?,
+            did,
+            database: self.clone(),
+        })
+    }
+
+    pub async fn lock(&self, did: &str) -> Result<Guard, Error> {
+        let guard = self.guard_connection(did).await?;
+        let acquired: bool = guard
+            .client
             .query_one(
                 "SELECT pg_try_advisory_lock(hashtextextended($1, 817533))",
-                &[&canonical],
+                &[&guard.did],
             )
             .await?
             .get(0);
         if !acquired {
             return Err(Error::InProgress);
         }
-        Ok(Guard {
-            client,
-            did: canonical,
-            database: self.clone(),
-        })
+        Ok(guard)
     }
 
     pub async fn login_guard(&self, did: &str) -> Result<Guard, Error> {
-        let did = PublicKey::from_did(did)
-            .map_err(|_| Error::InvalidRequest)?
-            .canonical_did();
-        let client = self.connect().await?;
-        client
-            .query_one(
-                "SELECT pg_advisory_lock(hashtextextended($1,817533))",
-                &[&did],
-            )
-            .await?;
-        Ok(Guard {
-            client,
-            did,
-            database: self.clone(),
-        })
+        let guard = self.guard_connection(did).await?;
+        guard.wait_for_lock().await?;
+        Ok(guard)
+    }
+
+    /// Rejoin the signup after the network call. Only the live ticket owner can
+    /// consume the decision, and it must hold the DID lock to proceed.
+    pub async fn complete_evaluation(&self, did: &str, ticket: &str) -> Result<Guard, Error> {
+        let guard = self.guard_connection(did).await?;
+        let locked = guard.wait_for_lock().await;
+        // Also release our own ticket on lock timeout, on this same connection.
+        guard.finish_evaluation(ticket).await?;
+        locked.map_err(|e| {
+            if e.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE) {
+                Error::InProgress
+            } else {
+                e.into()
+            }
+        })?;
+        Ok(guard)
     }
 
     pub async fn prune_nonces(&self, now: i64) -> Result<u64, Error> {
@@ -427,7 +437,17 @@ impl Guard {
         Ok(row.get(0))
     }
 
-    pub async fn finish_evaluation(&self, ticket: &str) -> Result<(), Error> {
+    async fn wait_for_lock(&self) -> Result<(), tokio_postgres::Error> {
+        self.client
+            .query_one(
+                "SELECT pg_advisory_lock(hashtextextended($1,817533))",
+                &[&self.did],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn finish_evaluation(&self, ticket: &str) -> Result<(), Error> {
         let changed = self
             .client
             .execute(

@@ -67,6 +67,7 @@ with tempfile.TemporaryDirectory(dir=parent,prefix="storage-") as directory:
             INSERT INTO oidc_subjects VALUES (:'account','pairwise','mas.example',repeat('a',64));
         """)
         test("durable_operations")
+        test("evaluation_completion_contention")
         docker("restart",container,stdout=subprocess.DEVNULL)
         ready()
         test("restart_preserves_reservations")
