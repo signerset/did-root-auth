@@ -3,6 +3,7 @@ members = ["crates/did-login", "crates/did-login-client", "crates/did-sig", "cra
 resolver = "3"
 
 [workspace.package]
+license = "Apache-2.0"
 version = "0.1.0"
 edition = "2024"
 publish = false

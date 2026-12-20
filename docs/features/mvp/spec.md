@@ -666,7 +666,7 @@ did-root-auth uses no AGPL software. An integration that talks to AGPL software,
 - **Rust crates:** exact versions with `Cargo.lock` committed. crates.io does not delete published versions, so the lock file is enough for them.
 - **Upgrades:** each one is a pull request that bumps one pin and passes CI, including the did-login tests.
 
-did-root-auth's own licence is open decision O4.
+O4 is resolved. did-root-auth and its workspace crates use [Apache-2.0](../../../LICENSE). Preserve third-party licences and applicable notices when distributing the code or binaries.
 
 ### 14.3 Local environment
 
@@ -764,7 +764,7 @@ These numbers are did-root-auth's own (D25). did-chat's open decisions, includin
 | O1 | The signup policy production deployments use (D12). | D15 defines agent-carried evidence; D29 adds external evaluation without that evidence. OMATrust implementation remains deferred; Web Bot Auth and x402 are later work. `open` stays for development and testing only. |
 | O2 | The reverse-DNS namespace for did-root-auth's Matrix discovery key. | Moved to did-chat (D17). |
 | O3 | Default token lifetime. | With an integration, 15 minutes for the service's session, configurable. For tokens to registered services (§7.12), 5 minutes, at most 15, configurable per service. |
-| O4 | did-root-auth's own licence. | Apache-2.0, matching MPAS and the client SDK. |
+| O4 | Resolved in §14.2. | Apache-2.0 for the project and all workspace crates. |
 | O5 | Keep MAS personal sessions or propose a native key-login grant to MAS upstream. | Moved to did-chat (D17). |
 | O6 | Seven-day retention. | Moved to did-chat (D16). |
 | O7 | Whether `approval` mode is offered with Matrix. | Moved to did-chat (D17). With any integration, the mode needs a lock that rejects existing tokens (§16). |

@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "integration-conformance"
 edition.workspace = true
 version.workspace = true

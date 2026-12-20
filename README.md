@@ -2,6 +2,12 @@
 
 Generic key-based OpenID Provider, SIWK libraries, and local test peers.
 
+## License
+
+did-root-auth is licensed under the [Apache License 2.0](LICENSE). Third-party
+code and fixtures retain their own terms. See the [MPAS license](conformance/signatures/MPAS-LICENSE)
+for the upstream signature code and fixtures.
+
 ## Local validation
 
 Use Rust 1.100.0 with rustfmt and Clippy, Python 3.9 or newer, Git, actionlint 1.7.7, and Gitleaks 8.30.1. Run from this repository.
