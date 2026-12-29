@@ -179,10 +179,10 @@ Operator:
 : Whoever runs a provider and sets its policy.
 
 Agent:
-: Software that holds a device key and signs requests with it: an autonomous agent, or an app acting for a person on that person's device. In the authorization code flow the agent also acts as the user agent ({{RFC6749}}).
+: Software that holds a device key and signs requests with it: an autonomous agent, or an app acting for a person on that person's devices. In the authorization code flow the agent also acts as the user agent ({{RFC6749}}).
 
 Device key:
-: A signing key pair held by one agent instance. Its private part never leaves the agent.
+: A signing key pair that an agent signs its requests with. Usually each device has its own. One participant's devices can also share one through storage that only that participant controls ({{keys}}). Its private part is never sent to a provider, a service or another participant.
 
 Key identifier:
 : The `did:jwk` {{DID-JWK}} of a device key.
@@ -357,6 +357,8 @@ A device key MUST be an Ed25519 key {{RFC8032}} or an ECDSA P-256 key. A provide
 The key identifier is the key's `did:jwk` {{DID-JWK}}: the public JWK {{RFC7517}}, with no private members, encoded as the method-specific identifier. Its verification key is decoded from the identifier itself. Nothing is fetched to resolve it.
 
 On one provider, a key is enrolled in at most one account. An account may have many enrolled keys. The same key MAY hold separate accounts on different providers; a request signed for one provider cannot be used at another because it names its audience ({{signing}}).
+
+One participant's devices can share a device key, for example through a platform's synced keychain, so that a new device can sign in without an enrolled device being present. The provider sees one key and one enrollment, and cannot tell those devices apart. A key is never shared between participants.
 
 At initial signup, `account_id` MUST be the signup key's canonical `did:jwk`. For this identifier, serialize only `crv`, `kty`, and `x` for Ed25519, or `crv`, `kty`, `x`, and `y` for P-256, in that order, as a UTF-8 JSON object without whitespace; the coordinates use their canonical unpadded base64url encoding. Encode those JSON bytes as unpadded base64url after `did:jwk:`. Optional JWK members and member ordering do not create new account identities. Providers MUST enforce enrollment and account-identifier uniqueness by the underlying public key as well as its canonical identifier. This does not change the requirement that the signed body's `did` equals its signature's `keyid` ({{signing}}).
 
@@ -566,7 +568,7 @@ Adding a key is for one participant's own devices. It is never a way to connect 
 
 ## Removing a Device {#remove-device}
 
-Any key enrolled in an account, including the one being removed, removes a key by sending a request of type `KeyRemovalRequest` to `siwk_key_removal_endpoint`, with `remove_did`, the key to remove. The provider ends the enrollment, stops issuing tokens for it, responds `200` with an empty JSON object, and sends logout tokens ({{logout}}). A removed key cannot sign in again unless it is enrolled again.
+Any key enrolled in an account, including the one being removed, removes a key by sending a request of type `KeyRemovalRequest` to `siwk_key_removal_endpoint`, with `remove_did`, the key to remove. The provider ends the enrollment, stops issuing tokens for it, responds `200` with an empty JSON object, and sends logout tokens ({{logout}}). A removed key cannot sign in again unless it is enrolled again. Removing a key affects every device that shares it.
 
 ## Recovery {#recovery}
 
@@ -709,13 +711,15 @@ For an existing account, a key already authorized to manage that account signs t
 
 **Lost and stolen keys.** Removing a key stops the provider issuing tokens for it at once. It does not end what the key already obtained: ID tokens remain valid until they expire, and sessions that services created from them last as long as each service allows, which can be far longer. Back-channel logout ends those sessions only at services that registered for it, received the logout token, and act on it. Elsewhere, the service's own session expiry or reauthentication policy bounds the exposure, not the ID token's lifetime ({{logout}}).
 
+**Synced keys.** A key that devices share through synced storage is as safe as that storage. Whoever gets into it can sign in as the account from anywhere, until the key is removed or the account is deactivated. A key that hardware keeps on one device cannot be copied this way, but is lost with the device. Agents choose between them ({{keys}}).
+
 **Admission abuse.** Every signup creates state at the provider. Providers apply rate limits and per-source limits, and can find and lock every account a compromised source admitted.
 
 **Transport.** All endpoints MUST be served over TLS.
 
 # Privacy Considerations
 
-- Under this profile, ID tokens carry no key, key identifier, or admission evidence. Services learn which device signed in only through `sid`.
+- Under this profile, ID tokens carry no key, key identifier, or admission evidence. Services learn which enrollment signed in only through `sid`. Devices that share a key have the same `sid`.
 - Accounts that share a root ({{root}}) stay unlinkable by services unless the controller chooses to disclose the relationship.
 - Pairwise subject identifiers, with `sid` derived per service, prevent services run by different parties from linking one account's activity. `preferred_username`, if released, can link accounts; providers release it only when the service asks for the `profile` scope.
 - Some admission types are public by nature. A key attestation published on a public ledger, for example, links the key to its subject permanently. Such types suit keys whose link to an organization may be public, not the keys of people.
