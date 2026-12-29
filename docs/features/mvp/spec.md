@@ -54,14 +54,14 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 | D3 | did-root-auth has no dependency on an external account system. Each provider account belongs to its deployment. Integrations choose how they bind the provider identity to local users. |
 | D4 | Sign-in uses the RFC 9421 rules from the MPAS HTTP profile, lifted from MPAS's implementation and conformance vectors, under a did-root-auth tag (§6). It is not Web Bot Auth and does not use Cloudflare's library. The tag became `siwk-v1` with D20. |
 | D5 | The signed request names the account as well as the key. That different meaning is why did-root-auth has its own tag. |
-| D6 | The dID is only a sign-in credential. The earlier "dID signs the Matrix master key" binding is dropped. Matrix's own cross-signing establishes which devices to trust. |
+| D6 | (Amended 2026-12-24) The dID is only a sign-in credential. The earlier "dID signs the Matrix master key" binding is dropped. Matrix's own cross-signing establishes which devices to trust. One exception: for every account, of a person or an agent, the dID's key signs a statement that names the dID, the account's Matrix user ID and its Matrix master public key. The account publishes it in its Matrix profile. Other people's apps use it to check the account and to show its short code (did-chat §8.5). It does not decide which devices to trust, and did-login does not use it. |
 | D7 | Key storage and backup on the client, including whether the Matrix account keys go into an iCloud backup, are client decisions and out of scope here. |
 | D8 | Approve-after-signup is an operator option. Permissionless signup, when added, is paid with x402 through the same endpoint. The original invite-token default was withdrawn by D12. |
 | D9 | (withdrawn 2026-11-21) One monorepo held the services, the client core, and every client package (Swift, Kotlin, npm). Replaced by D16. |
 | D10 | The repository and protocol names carry no company name, and "Matrix" appears only as "works with Matrix" (Matrix.org Foundation trademark policy). |
-| D11 | (2026-11-09, reworded 2026-11-10) RFC 9421 signatures authenticate did-login's account and credential operations: signup, login, authorizing and redeeming device enrollment, removal, and approving a cross-signing reset. Each successful operation that signs a device in yields standard Matrix credentials. Conversations, connection acceptance, and message trust use standard Matrix keys and verification, never dID signatures. |
+| D11 | (2026-11-09, amended 2026-12-24) RFC 9421 signatures authenticate did-login's account and credential operations: signup, login, authorizing and redeeming device enrollment, removal, and approving a cross-signing reset. Each successful operation that signs a device in yields standard Matrix credentials. Conversations, connection acceptance, and message trust use standard Matrix keys and verification, never dID signatures, except for the account statement in D6. |
 | D12 | (2026-11-10, revised 2026-11-17) Signup is not gated by connection invitations. A connection invitation asks two participants to connect and is never permission to create an account. A dID signs up on its own, with whatever admission the operator's signup policy requires (D15). |
-| D13 | (2026-11-10) Participants, including owners and agents, authenticate each other with standard Matrix verification and cross-signing through matrix-rust-sdk. There is no custom pairing protocol. |
+| D13 | (2026-11-10, amended 2026-12-24) Participants authenticate each other with did-chat's key check and short code (did-chat §8.3), which replace the emoji or QR code comparison. The result is a standard Matrix cross-signature through matrix-rust-sdk. There is no custom pairing protocol. |
 | D14 | (2026-11-10, revised 2026-11-21 and 2026-11-22) This spec is normative for the sign-in protocol. Client behavior (connection and onboarding screens, message handling, wake-up, control messages) is specified separately, in did-chat (D16), which also keeps its research and the iOS handoff. Revised by D20, which moved the normative protocol to `specs/`. |
 | D15 | (2026-11-17) The MVP admits a signup in two ways (§7.2): an admission token from a service the operator trusts, such as the app a person has signed in to, which applies its own account controls; or an OMATrust Key Binding attestation that authorizes the dID for authentication. Web Bot Auth domain authorization and paid signup with x402 come later. `open` signup is for development and testing only. |
 | D16 | (2026-11-21) Messaging is separated from sign-in. This repository keeps the signature profile, did-login with its MAS and Synapse integration, the client sign-in library, reference clients for tests, and the local environment. `did-chat` (`signerset/did-chat`) holds the shared client core and its Swift and Kotlin packages, the agent client, the wake gateway, client trust and connection conventions, message retention, and production deployment of the homeserver bundle and app-side services. Replaces D9. Revised by D17, which also moved the Matrix integration. |
@@ -78,6 +78,7 @@ These came out of the design discussion on 2026-11-04 and later reviews, dated w
 | D27 | (2026-11-24) Callback recognition follows the service's established response mode: query or fragment, with exact registered callback matching, preservation of existing query parameters, and state validation. Reading a callback never sends a request to it (SIWK §3.6.1.1, §9). |
 | D28 | (2026-11-28) did-login has no process-wide request quota. Admission quotas and per-operation concurrency protections still apply. Operators can apply ingress limits at their trusted proxy. |
 | D29 | (2026-12-03, scope revised 2026-12-04) Add operator-configured AuthZEN evaluation for new signed signups on the direct path. Defer the optional broker route until a relying party selects and qualifies it. The no-evidence mode in §7.2 requires a positive decision. Existing admission formats remain valid under their configured policies. |
+| D30 | (2026-12-26) A device key may be shared by one person's devices through synced storage, such as iCloud Keychain, so that losing a phone does not lose the account. This corrects §5, which allowed only one device per key. No request, token or stored state changes. did-login never knew where a key is kept. A synced key can be copied by whoever gets into that storage, so a client weighs this against a hardware key, which cannot be recovered. |
 
 ### 3.1 Differences from SIWK
 
@@ -90,9 +91,9 @@ None outstanding. The differences SIWK -00 introduced, and those of its 2026-11-
 | Register with a username and password | First signed request with a new key creates the account, if the operator's signup policy admits the key (§7.2) |
 | Log in with username and password | Sign a request with the device key; did-login gives the service a standard token for the account (§7.12), or, with an integration, returns the service's session (§7.3) |
 | Keep a refresh token to stay logged in | Sign again for a new did-login token. did-login issues no refresh token; a service may issue its own refresh credentials under its session policy. |
-| Add a device: type the password on it | A device already signed in to the account authorizes the new device, which then proves it holds its own key (§7.4) |
+| Add a device: type the password on it | A device already signed in to the account authorizes the new device, which then proves it holds its own key (§7.4). A device that already has the account's key from synced storage just signs in (§5). |
 | Re-enter the password before a sensitive change, such as resetting Matrix cross-signing | Sign again: through OpenID Connect re-authentication (§7.12), or a signed request to an integration operation (§7.6) |
-| Forgot password: reset by email or another login | Lost every device: whatever recovery the operator configured (§7.7) |
+| Forgot password: reset by email or another login | Lost every key: whatever recovery the operator configured (§7.7). A key in synced storage survives the loss of a device. |
 | Remove a device | Stop issuance to its key and notify services; their own session enforcement determines when access ends (§7.5, §7.12) |
 
 A client cannot sign in this way without making did-login requests (§9). Once signed in, it needs nothing else from did-root-auth.
@@ -150,9 +151,9 @@ The first three are how headless software, including agents, is increasingly sig
 
 | Item | Scope | Created by | Purpose |
 |---|---|---|---|
-| Device key and its dID (`did:jwk`, Ed25519 or P-256) | One device | The client, before first contact | Signs did-login requests. On iOS this is a non-exportable Secure Enclave P-256 key; agents generate and keep their own software keys. |
+| Device key and its dID (`did:jwk`, Ed25519 or P-256) | One enrollment: one device, or one person's devices that share the key through synced storage (D30) | The client, before first contact | Signs did-login requests. The client chooses how to keep it: a software key, a software key synced between a person's devices, or a hardware key that never leaves its device. |
 | Account ID (`account_id`) | One participant on one did-login deployment | The original signup key's canonical `did:jwk`, recorded at signup | Permanent account name, never reassigned. It stays the same after keys are replaced or the original key is removed. Tokens carry a privately derived opaque `sub`, never this DID directly, for both public and pairwise services (§7.12). |
-| Enrollment session ID (`sid`) | One enrolled dID, and for a `pairwise` service one service | did-login, when the dID is enrolled, and derived per `pairwise` service (D21) | Opaque. Names the device in tokens and logout signals without revealing its dID, and for `pairwise` services without linking the account across them (§7.12). |
+| Enrollment session ID (`sid`) | One enrolled dID, and for a `pairwise` service one service | did-login, when the dID is enrolled, and derived per `pairwise` service (D21) | Opaque. Names the enrollment in tokens and logout signals without revealing its dID. Devices that share a key have the same one, and for `pairwise` services without linking the account across them (§7.12). |
 | did-login's tokens (ID tokens, and in flow 2 an access token for its UserInfo endpoint) | One service, one sign-in | did-login (§7.12) | A signed ID token identifies the authenticated account to the service. An opaque bearer grants access to UserInfo. Both are short-lived. |
 | did-login's token-signing keys | One deployment | did-login | Sign its tokens. The public keys are published (§7.10, §7.12). |
 | Session token (`access_token`) | One device session | The service, after accepting did-login's token (§7.12), or through an integration (§7.1) | Bearer credential for the service. Its lifetime is the service's, or with an integration §7.3's. |
@@ -161,13 +162,14 @@ The service's own keys, such as Matrix device, cross-signing, and room keys, bel
 
 Rules:
 
-- A key may be actively enrolled in at most one account on a given did-login deployment. An account may have many enrolled dIDs, one per device. Its permanent account DID does not itself confer an enrollment. **Decided (D26).**
+- A key may be actively enrolled in at most one account on a given did-login deployment. An account may have many enrolled dIDs, usually one per device. Its permanent account DID does not itself confer an enrollment. **Decided (D26).**
 - `account_id` is the original signup DID, canonicalized as SIWK §3.1 specifies. Enrollment uniqueness and identifier reservations also compare underlying public key material, so different JWK serializations cannot create aliases. The request's `did` names its current signer; it may differ from `account_id`. Access always requires a current enrollment or explicit recovery authority, even for the original key. Retain an account-ID reservation after key removal or account retirement, and reject unauthorized reuse through signup with `account_id_reserved`. **Decided (D26).**
 - Each did-login deployment enforces this only for itself. The same dID can hold separate accounts with different deployments, and a request signed for one cannot be replayed to another because it names its `audience` (§6). **Proposed.**
 - An account is did-login's own. A service links its own user to the account's subject, never to a dID, a username, or another claim (§8), so a new device, or later a root identity's replacement device (§18), reaches the same user. **Proposed (D18).**
 - A different `sub` is a different user to a service. did-login never changes a registered service's subject type or pairwise sector, and stores each pairwise subject by account and sector rather than recomputing it. Services in the same sector receive the same account subject, including a service registered after that subject was first issued. Registration changes that would alter the sector are refused (§7.12), so a service's `sub` for an account never changes while the registration exists (D22, D24, SIWK §2.4). **Decided.**
 - Each enrolled dID has one `sid` per service for as long as it is enrolled. With an integration, each dID also maps to exactly one device ID in the service, so the service can keep a device's state, such as a Matrix encryption store, across token renewals. With registered services, keeping a device ID across sign-ins is between the client and the service (for Matrix, did-chat). **Proposed.**
 - The device key is separate from any key a product uses for other purposes. In particular, the iOS app's messaging key is not its MPAS approval key (iOS spec §9.8 open key-use decision). **Decided** for the protocol; key protection policy is the client's choice.
+- One person's devices may share one device key, for example through iCloud Keychain, so that a new device can sign in without an enrollment (D30). did-login sees one key and one enrollment. It cannot tell those devices apart, and cannot remove only one of them (§7.5). Whoever can read the synced storage can sign in as the account. A key is never shared between two participants, such as a person and an agent. With an integration, devices that share a key would also share one device ID and session, so they need registered services (§7.12).
 - Both suites must be accepted by every did-login deployment; neither can be disabled (inherited from the MPAS profile). **Decided.**
 
 ## 6. Signature profile
@@ -365,6 +367,8 @@ An authorization reserves nothing. It does not enroll, block, or grant anything 
 
 How the code reaches the new device (QR code, copy and paste) is a client decision. An unbound code is a bearer secret until it expires; binding it to `new_did`, when the existing device knows it, removes that risk.
 
+A device that already has an enrolled key from synced storage needs none of this. It signs in with that key (§5).
+
 Adding a device is only for one participant's own devices. Connecting two participants, such as an owner and an agent, never enrolls one participant's dID in the other's account. It is a connection between two accounts (D2, §12).
 
 ### 7.5 Removing a device
@@ -372,6 +376,8 @@ Adding a device is only for one participant's own devices. Connecting two partic
 **Implements** SIWK §3.8 (Removing a Device) and §2.8 (Ending Sign-In).
 
 `POST /did-root-auth/v1/keys/remove`, signed by any enrolled dID of the account, including the one being removed. Body: `version`, `type: "KeyRemovalRequest"`, `audience`, `did`, `account_id`, `remove_did`. It responds `200` with an empty JSON object. The server first marks the enrollment as being removed, so sign-in with that dID fails at once, through every flow, including redeeming an authorization code issued to it before the removal (D21). With registered services it ends the enrollment's `sid`: no token is issued for it again, and every registered service with a back-channel logout endpoint is sent a logout for it (§7.12). With an integration it also has the integration revoke the session and remove the device, finishing through reconciliation if interrupted (§7.11). A removed dID cannot sign in again unless it is enrolled again.
+
+This removes a key, not one piece of hardware. If several devices share the key, all of them lose sign-in. To end only one of them, the person signs that device out at the service; it can sign in again for as long as it has the key.
 
 Removing a device changes no trust the service keeps itself, such as Matrix cross-signing (did-chat).
 
@@ -381,9 +387,11 @@ Removing a device changes no trust the service keeps itself, such as Matrix cros
 
 Each is a `POST` under `/did-root-auth/v1/`, at a path the integration names that does not collide with did-login's own, signed by a dID enrolled for the account, with `version`, a `type` the integration names for the operation, `audience`, `did`, and `account_id` in the body, as in every signed request (SIWK §3.2.2). did-login checks the signature profile (§6), that `type` is the one the path takes, the enrollment, and the account's state, and claims the nonce, before passing the request to the integration. A request that fails these checks never reaches the integration.
 
-### 7.7 Recovery when every device is lost
+### 7.7 Recovery when every key is lost
 
 **Implements** SIWK §3.9 (Recovery).
+
+This is for an account whose keys are all gone. If a device is lost but its key is in synced storage, a new device signs in with that key, and the operator does nothing.
 
 **Decided:** recovery is an operator decision. did-root-auth provides the mechanisms; it does not choose for operators.
 
@@ -501,7 +509,7 @@ Store the value once, by account and sector for pairwise subjects and by account
 - `preferred_username`: the account's suggested name (§7.2), if it has one and the service asked for the `profile` scope;
 - `nonce`: in the authorization-code flow, as the service sent it.
 
-No token carries a dID, a public key, or what admitted the account. A service learns which device signed in only as an opaque `sid`.
+No token carries a dID, a public key, or what admitted the account. A service learns which enrolled key signed in only as an opaque `sid`. Devices that share a key have the same `sid`.
 
 **Flow 1: device token request, without a browser.** `POST /did-root-auth/v1/token`, signed by an enrolled device key. Body: `version`, `type: "TokenRequest"`, `audience`, `did`, `account_id`, `client_id`. did-login checks the signature profile (§6), that the dID is actively enrolled for that account, that the account is active, that the service is registered for this flow (`client_unknown`), and any due binding status check (§7.2). It then claims the nonce and responds in the format of a token-exchange response (RFC 8693 §2.2.1), although the request is not a token exchange:
 
@@ -587,7 +595,7 @@ The library never holds an iOS device private key. It asks a platform signer for
 - the public JWK, from which the library derives the dID; and
 - a signature over given bytes.
 
-On iOS the signer is backed by the Secure Enclave and returns P-256 `R || S` (or DER, which the library converts). A software signer, such as an agent's or a test's, is in-process and keeps an Ed25519 or P-256 key in its workspace. The signature base, digest, and headers are built by the library, never by the platform.
+On iOS the signer uses a P-256 key in the Secure Enclave or in iCloud Keychain, as the app chooses, and returns `R || S` (or DER, which the library converts). Only the iCloud Keychain key can reach the person's next phone. A software signer, such as an agent's or a test's, is in-process and keeps an Ed25519 or P-256 key in its workspace. The signature base, digest, and headers are built by the library, never by the platform.
 
 ### 9.2 Persistent store
 
@@ -689,7 +697,7 @@ did-login is deployed by an operator, for Matrix in the homeserver bundle specif
 | `did-chat` | Connect Matrix as a registered service (§7.12) through MAS's upstream login (D18), keeping the Matrix integration on the integration interface (§7.1) as the fallback, which must pass the integration conformance tests (§16); build the did-login image. Build the shared client core on the sign-in library (§9). Its iOS handoff (`docs/handoffs/mpas-companions-ios.md` there) carries this spec's changes for the app: the superseded key binding (D6), separate accounts (D2, D3), adding a device (§7.4), token renewal in the app and its extension (§9.3), background signing (§7.3), and signing up with an admission token (D15, §7.2). | Matrix sign-in and messaging clients |
 | The service the companion iOS app signs in to | Act as a trusted admission issuer (§7.2): issue admission tokens to signed-in people and for agents they invite, under its account controls. Where the operator of the did-login deployment runs it, lock the accounts of people it disables through the admin API (§7.9). | Signup |
 | OMATrust (`omatrust-docs`) | Confirm that `authentication` is the key purpose for did-root-auth sign-in, that a Key Binding may name a `did:jwk` key, and how a Controller Witness identifies the controller that published a Key Binding (§7.2). | `omatrust` signup |
-| `mpas-companions-ios` | Implement the Secure Enclave signer (§9.1) and sign in through did-chat's Swift package. | iOS sign-in |
+| `mpas-companions-ios` | Implement the iOS signer (§9.1), with the key storage that did-chat's MVP spec §14.1 asks for, and sign in through did-chat's Swift package. | iOS sign-in |
 
 ## 16. Acceptance criteria for the first vertical slice
 
